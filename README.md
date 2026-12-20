@@ -1,6 +1,4 @@
-# pi-compact-transcript 
-
-![NPM Downloads](https://img.shields.io/npm/d18m/pi-compact-transcript)
+# pi-thingking-loop-guard
 
 A compact transcript extension for [pi](https://pi.dev). 
 
@@ -26,19 +24,19 @@ What it does:
 ## Install
 
 ```bash
-pi install npm:pi-compact-transcript
+pi install npm:@shawsvan/pi-thingking-loop-guard
 ```
 
 Or from GitHub:
 
 ```bash
-pi install git:github.com/avhagedorn/pi-compact-transcript
+pi install git:github.com/SHAWNSVAN/pi-thingking-loop-guard
 ```
 
 Or try it for one run:
 
 ```bash
-pi -e git:github.com/avhagedorn/pi-compact-transcript
+pi -e git:github.com/SHAWNSVAN/pi-thingking-loop-guard
 ```
 
 Reload or restart pi after installing:
@@ -190,3 +188,8 @@ Toggling re-renders the visible transcript immediately — no reload needed. Wri
 This extension changes display and adds the optional silence reminder plus the loop guard interventions — tool execution is still handled by pi and any other extensions that registered or override tools. The loop guard adds no system prompt, prompt section, tool registration, or cross-turn cooldown.
 
 Compact rendering uses pi's public exported TUI components where available. Burst compaction and thinking suppression rely on pi's current TUI internals; if a future pi release changes those, the affected rows fall back to pi's normal rendering.
+
+## Acknowledgments
+
+- [argszero/cordis-plugin-thinking-loop-guard](https://github.com/argszero/cordis-plugin-thinking-loop-guard) — behavior reference only; not a dependency.
+- [avhagedorn/pi-compact-transcript](https://github.com/avhagedorn/pi-compact-transcript) — upstream project this fork is based on.

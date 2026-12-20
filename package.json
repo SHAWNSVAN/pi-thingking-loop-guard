@@ -1,5 +1,5 @@
 {
-  "name": "pi-compact-transcript",
+  "name": "@shawsvan/pi-thingking-loop-guard",
   "version": "0.12.0",
   "description": "A compact transcript extension for pi: collapsed thinking summaries and one-line tool previews.",
   "type": "module",
@@ -7,12 +7,12 @@
   "author": "Alan Hagedorn <avhagedorn@gmail.com>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/avhagedorn/pi-compact-transcript.git"
+    "url": "git+https://github.com/SHAWNSVAN/pi-thingking-loop-guard.git"
   },
   "bugs": {
-    "url": "https://github.com/avhagedorn/pi-compact-transcript/issues"
+    "url": "https://github.com/SHAWNSVAN/pi-thingking-loop-guard/issues"
   },
-  "homepage": "https://github.com/avhagedorn/pi-compact-transcript#readme",
+  "homepage": "https://github.com/SHAWNSVAN/pi-thingking-loop-guard#readme",
   "keywords": [
     "pi-package",
     "pi-coding-agent",
@@ -24,7 +24,7 @@
     "extensions": [
       "./extensions/compact-transcript.ts"
     ],
-    "image": "https://raw.githubusercontent.com/avhagedorn/pi-compact-transcript/main/assets/with-extension.png"
+    "image": "https://raw.githubusercontent.com/SHAWNSVAN/pi-thingking-loop-guard/main/assets/with-extension.png"
   },
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.test.ts",
