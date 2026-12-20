@@ -205,7 +205,18 @@ export type LoopOutcomeRecord = {
 	model?: LoopModelInfo;
 };
 
-export type LoopLogRecord = LoopInterventionRecord | LoopOutcomeRecord;
+export type LoopFailureRecord = {
+	kind: "failure";
+	level: "L1" | "L2";
+	reason: string;
+	error: string;
+	sessionId: string;
+	timestamp: string;
+	cwd: string;
+	model?: LoopModelInfo;
+};
+
+export type LoopLogRecord = LoopInterventionRecord | LoopOutcomeRecord | LoopFailureRecord;
 
 export function createLoopInterventionRecord(input: {
 	level: InterventionLevel;
@@ -238,6 +249,27 @@ export function createLoopOutcomeRecord(input: {
 		kind: "outcome",
 		level: input.level,
 		gotProgress: input.gotProgress,
+		sessionId: input.sessionId,
+		timestamp: input.timestamp,
+		cwd: input.cwd,
+		...(input.model ? { model: input.model } : {}),
+	};
+}
+
+export function createLoopFailureRecord(input: {
+	level: "L1" | "L2";
+	reason: string;
+	error: string;
+	sessionId: string;
+	timestamp: string;
+	cwd: string;
+	model?: LoopModelInfo;
+}): LoopFailureRecord {
+	return {
+		kind: "failure",
+		level: input.level,
+		reason: input.reason,
+		error: input.error,
 		sessionId: input.sessionId,
 		timestamp: input.timestamp,
 		cwd: input.cwd,

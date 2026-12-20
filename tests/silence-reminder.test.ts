@@ -154,6 +154,7 @@ test("defaults trigger at eight silent steps, steer once, and log reminder plus 
 test("visible text resets the streak and a new top-level turn restores the allowance", async () => {
 	const h = await start({});
 	try {
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
 		await h.emit("agent_start");
 		for (let i = 0; i < 7; i++) await emitStep(h, thinking());
 		await emitStep(h, visibleText());
@@ -165,11 +166,33 @@ test("visible text resets the streak and a new top-level turn restores the allow
 
 		await emitStep(h, visibleText("Here is the update."));
 		assert.equal(readLog().at(-1).gotText, true);
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "next" });
 		await h.emit("agent_start");
 		for (let i = 0; i < 7; i++) await emitStep(h, thinking());
 		assert.equal(h.sentUserMessages.length, 1);
 		await emitStep(h, thinking());
 		assert.equal(h.sentUserMessages.length, 2, "new top-level user turn allows another reminder");
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
+test("repeated agent_start does not restore the silence per-turn allowance", async () => {
+	const h = await start({ silenceReminder: { steps: 1 } });
+	try {
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
+		await h.emit("agent_start");
+		await emitStep(h, thinking());
+		assert.equal(h.sentUserMessages.length, 1);
+
+		await h.emit("agent_start");
+		await emitStep(h, thinking());
+		assert.equal(h.sentUserMessages.length, 1, "retry/compaction agent_start must not reopen the allowance");
+
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "next" });
+		await h.emit("agent_start");
+		await emitStep(h, thinking());
+		assert.equal(h.sentUserMessages.length, 2, "a true top-level boundary restores the allowance");
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -285,6 +308,7 @@ test("missing outcome is not fabricated and summary script reports all counts", 
 		const stats = summarizeSilenceJsonl(readFileSync(logPath, "utf8"));
 		assert.deepEqual(stats, {
 			reminders: 1,
+			failures: 0,
 			outcomes: 0,
 			gotTextTrue: 0,
 			gotTextFalse: 0,
@@ -307,12 +331,14 @@ test("missing outcome is not fabricated and summary script reports all counts", 
 			JSON.stringify({ kind: "outcome", sessionId: "s", timestamp: "2026-01-01T00:00:01.000Z", cwd: "/", gotText: true }),
 			JSON.stringify({ kind: "reminder", sessionId: "s", timestamp: "2026-01-01T00:00:02.000Z", cwd: "/", steps: 5 }),
 			JSON.stringify({ kind: "outcome", sessionId: "s", timestamp: "2026-01-01T00:00:03.000Z", cwd: "/", gotText: false }),
+			JSON.stringify({ kind: "failure", sessionId: "s", timestamp: "2026-01-01T00:00:04.000Z", cwd: "/", steps: 5, error: "boom" }),
 			"{ malformed",
 		].join("\n"),
 	);
 	const mixed = summarizeSilenceJsonl(readFileSync(mixedPath, "utf8"));
 	assert.deepEqual(mixed, {
 		reminders: 2,
+		failures: 1,
 		outcomes: 2,
 		gotTextTrue: 1,
 		gotTextFalse: 1,
@@ -320,6 +346,7 @@ test("missing outcome is not fabricated and summary script reports all counts", 
 	});
 	const customOutput = execFileSync(process.execPath, [scriptPath, mixedPath], { encoding: "utf8" });
 	assert.match(customOutput, /Reminders: 2/);
+	assert.match(customOutput, /Failures: 1/);
 	assert.match(customOutput, /gotText=true: 1/);
 	assert.match(customOutput, /gotText=false: 1/);
 	assert.match(customOutput, /Missing outcomes: 0/);
@@ -351,14 +378,20 @@ test("log and steer failures warn without breaking the reminder path", async () 
 	h = await start({ silenceReminder: { steps: 1 } });
 	try {
 		h.failNextSend(new Error("boom"));
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
 		await h.emit("agent_start");
 		await emitStep(h, thinking());
 		assert.equal(h.sentUserMessages.length, 1);
+		assert.deepEqual(readLog().map((record) => record.kind), ["failure"]);
+		assert.equal(readLog()[0].error, "boom");
 		assert.ok(
 			h.notifications.some(
 				(entry) => entry.level === "warning" && entry.message.includes("failed to send reminder") && entry.message.includes("boom"),
 			),
 		);
+		await emitStep(h, thinking());
+		assert.equal(h.sentUserMessages.length, 1, "failed reminder is not retried in the same turn");
+		assert.deepEqual(readLog().map((record) => record.kind), ["failure"], "no pending outcome for a failed reminder");
 	} finally {
 		await h.emit("session_shutdown");
 	}

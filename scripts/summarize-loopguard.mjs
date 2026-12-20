@@ -28,6 +28,8 @@ function emptyBucket() {
 		L1: 0,
 		L2: 0,
 		L3: 0,
+		failedL1: 0,
+		failedL2: 0,
 		l1ProgressTrue: 0,
 		l1ProgressFalse: 0,
 		l2ProgressTrue: 0,
@@ -42,6 +44,9 @@ function finalizeBucket(bucket) {
 		L1: bucket.L1,
 		L2: bucket.L2,
 		L3: bucket.L3,
+		failedL1: bucket.failedL1,
+		failedL2: bucket.failedL2,
+		failures: bucket.failedL1 + bucket.failedL2,
 		l1ProgressTrue: bucket.l1ProgressTrue,
 		l1ProgressFalse: bucket.l1ProgressFalse,
 		l2ProgressTrue: bucket.l2ProgressTrue,
@@ -75,6 +80,11 @@ export function summarizeLoopguardJsonl(text) {
 			const key = `${record.level.toLowerCase()}Progress${record.gotProgress ? "True" : "False"}`;
 			overall[key] += 1;
 			weeks[week][key] += 1;
+		} else if (record.kind === "failure") {
+			if (record.level !== "L1" && record.level !== "L2") continue;
+			const key = record.level === "L1" ? "failedL1" : "failedL2";
+			overall[key] += 1;
+			weeks[week][key] += 1;
 		}
 	}
 	const finalizedWeeks = {};
@@ -85,6 +95,7 @@ export function summarizeLoopguardJsonl(text) {
 function formatBucket(prefix, stats) {
 	const lines = [
 		`${prefix}Interventions: L1=${stats.L1} L2=${stats.L2} L3=${stats.L3}`,
+		`${prefix}Failures: L1=${stats.failedL1} L2=${stats.failedL2}`,
 		`${prefix}After L1: progress=true ${stats.l1ProgressTrue}, progress=false ${stats.l1ProgressFalse}, missing ${stats.missingL1Outcomes}`,
 		`${prefix}After L2: progress=true ${stats.l2ProgressTrue}, progress=false ${stats.l2ProgressFalse}, missing ${stats.missingL2Outcomes}`,
 	];
@@ -99,6 +110,7 @@ export function formatLoopguardSummary(stats) {
 	for (const week of weekKeys) {
 		const bucket = stats.weeks[week];
 		lines.push(`  ${week}: L1=${bucket.L1} L2=${bucket.L2} L3=${bucket.L3}`);
+		lines.push(`    Failures: L1=${bucket.failedL1} L2=${bucket.failedL2}`);
 		lines.push(
 			`    L1 progress=true ${bucket.l1ProgressTrue}, false ${bucket.l1ProgressFalse}, missing ${bucket.missingL1Outcomes}`,
 		);

@@ -80,9 +80,11 @@ Toggling re-renders the visible transcript immediately — no reload needed. Wri
 
 After 8 consecutive completed assistant steps that contain thinking but no visible text, the extension sends one steer message asking for progress, blockers, and next step (`请汇报当前进展、卡点、下一步。`). The reminder adds no system prompt, prompt section, or tool registration. It applies to every session and model, including executor sessions.
 
-A visible-text assistant step resets the silent-step streak. At most one reminder is sent per top-level user turn; the injected steer message does not count as a new top-level turn or restore the allowance. The next top-level user prompt restores the allowance for that turn. A missing outcome is never fabricated: if no assistant step completes after a reminder, the summary reports it as a missing outcome.
+A visible-text assistant step resets the silent-step streak. At most one reminder is sent per top-level user turn; the injected steer message does not count as a new top-level turn or restore the allowance. Only a true top-level run boundary (`before_agent_start`) restores the per-turn reminder and loop-guard allowances; low-level `agent_start` events from retries, compaction recovery, queued continuations, and `agent.continue()` do not. A missing outcome is never fabricated: if no assistant step completes after a reminder, the summary reports it as a missing outcome.
 
-Reminder events and the next completed assistant step's outcome are appended as JSONL. Reminder records contain `kind: "reminder"`, `sessionId`, `timestamp`, `cwd`, `steps`, and `model` when available; outcome records contain `kind: "outcome"`, `sessionId`, `timestamp`, `cwd`, `gotText`, and `model` when available. Log write failures warn and do not stop the reminder or session.
+Loopguard is evaluated before the silence reminder for the same completed step. If loopguard intervenes (including a queued L1/L2 or an L3 abort), the silence reminder is suppressed for that step; a newly due reminder is deferred until a later step without a loopguard intervention. An already pending silence outcome is still recorded.
+
+Reminder events and the next completed assistant step's outcome are appended as JSONL. Reminder records contain `kind: "reminder"`, `sessionId`, `timestamp`, `cwd`, `steps`, and `model` when available; outcome records contain `kind: "outcome"`, `sessionId`, `timestamp`, `cwd`, `gotText`, and `model` when available. If `sendUserMessage()` fails, the extension writes a `kind: "failure"` record with the error and a warning, does not write a reminder record or create a pending outcome, does not retry in that turn, and still consumes the turn's reminder allowance. Log write failures warn and do not stop the reminder or session.
 
 ### Loop guard and interventions
 
@@ -106,9 +108,11 @@ Intervention levels per top-level user turn:
 2. **L2 progress report** after two L1 interventions followed by `maxThinkingSteps` more soft stalls, or on a confirmed hard signal: `停。先报：进展、卡点、下一步。报完再继续。` Maximum one L2 intervention per turn.
 3. **L3 abort** after `maxThinkingSteps` soft stalls following L2, or a confirmed hard signal following L2. The reason is written to a visible status row (`compact-transcript-loopguard`) and the current operation is aborted through `ctx.abort()` without automatic retry.
 
+Per-turn loopguard allowances reset only at a true top-level run boundary (`before_agent_start`). Low-level `agent_start` events for retries, compaction recovery, queued continuations, and `agent.continue()` keep the current allowances.
+
 While Pi reports an extension-owned blocking UI prompt through `ui_prompt_start`/`ui_prompt_end`, L1/L2 messages are queued and flushed when the prompt ends. The plugin does not infer arbitrary `ask_user_question` internals. Every session, including executor sessions, is covered.
 
-Interventions and next-step outcomes are appended as JSONL. Intervention records have `kind: "intervention"`, `level` (`L1`/`L2`/`L3`), `reason`, `sessionId`, `timestamp`, `cwd`, and optional `model`; outcome records have `kind: "outcome"`, `level` (`L1`/`L2`), `gotProgress` (visible text or tool call in the next completed assistant step), `sessionId`, `timestamp`, `cwd`, and optional `model`. Logging adds no resident prompt cost.
+Interventions and next-step outcomes are appended as JSONL. Intervention records have `kind: "intervention"`, `level` (`L1`/`L2`/`L3`), `reason`, `sessionId`, `timestamp`, `cwd`, and optional `model`; outcome records have `kind: "outcome"`, `level` (`L1`/`L2`), `gotProgress` (visible text or tool call in the next completed assistant step), `sessionId`, `timestamp`, `cwd`, and optional `model`. A failed L1/L2 `sendUserMessage()` writes a `kind: "failure"` record with `level`, `reason`, `error`, session fields, and optional `model`; it warns, does not write an intervention record or pending outcome, is not retried, and still consumes that turn's allowance. Logging adds no resident prompt cost.
 
 The loop guard adds no system prompt, prompt section, tool registration, or cross-turn cooldown.
 
@@ -184,8 +188,8 @@ All fields are optional. Invalid values warn and fall back to the default for th
 
 Logs are appended under `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`):
 
-- `compact-transcript-silence.jsonl` — reminder and outcome records.
-- `compact-transcript-loopguard.jsonl` — intervention and outcome records.
+- `compact-transcript-silence.jsonl` — reminder, failure, and outcome records.
+- `compact-transcript-loopguard.jsonl` — intervention, failure, and outcome records.
 
 Summarize the silence log:
 
@@ -194,7 +198,7 @@ node scripts/summarize-silence.mjs [path-to-log]
 # or: npm run summarize:silence -- [path-to-log]
 ```
 
-The script defaults to the silence log path and reports reminder count, outcomes, `gotText=true`/`gotText=false` counts, and missing outcomes.
+The script defaults to the silence log path and reports reminder count, failure count, outcomes, `gotText=true`/`gotText=false` counts, and missing outcomes.
 
 Summarize the loop-guard log with overall and weekly counts:
 
@@ -203,7 +207,7 @@ node scripts/summarize-loopguard.mjs [path-to-log]
 # or: npm run summarize:loopguard -- [path-to-log]
 ```
 
-The script reports L1/L2/L3 intervention counts, progress after L1 and L2 (`gotProgress=true`/`false`), missing outcomes, and a per-ISO-week breakdown.
+The script reports L1/L2/L3 intervention counts, L1/L2 send-failure counts, progress after L1 and L2 (`gotProgress=true`/`false`), missing outcomes, and a per-ISO-week breakdown.
 
 ## Upstream and fork changes
 

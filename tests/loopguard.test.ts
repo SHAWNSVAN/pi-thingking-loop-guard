@@ -17,6 +17,7 @@ import {
 	setLoopguardPromptActive,
 } from "../extensions/loop-intervention.ts";
 import { DEFAULT_REASONING_SIGNAL_CONFIG } from "../extensions/reasoning-signals.ts";
+import { SILENCE_REMINDER_MESSAGE } from "../extensions/silence-reminder.ts";
 import {
 	formatLoopguardSummary,
 	resolveLoopguardLogPath,
@@ -428,6 +429,148 @@ test("silence reminder and loop guard counters remain independent", async () => 
 	}
 });
 
+test("agent_start retries do not reset loopguard allowances but before_agent_start does", async () => {
+	const h = await start();
+	let counter = 0;
+	const stall = () => emitStep(h, thinkingContent(longReasoning(`Retry ${counter++}`)));
+	try {
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
+		await h.emit("agent_start");
+		for (let i = 0; i < 3; i++) await stall();
+		assert.equal(h.sentUserMessages.at(-1)?.content, L1_STEER_MESSAGE);
+		for (let i = 0; i < 3; i++) await stall();
+		assert.equal(h.sentUserMessages.length, 2);
+		assert.equal(h.sentUserMessages.at(-1)?.content, L1_STEER_MESSAGE);
+
+		await h.emit("agent_start");
+		for (let i = 0; i < 3; i++) await stall();
+		assert.equal(h.sentUserMessages.at(-1)?.content, L2_REPORT_MESSAGE, "retry boundary must not reopen L1 allowance");
+
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "next" });
+		await h.emit("agent_start");
+		for (let i = 0; i < 3; i++) await stall();
+		assert.equal(h.sentUserMessages.at(-1)?.content, L1_STEER_MESSAGE, "true top-level boundary restores allowance");
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
+test("L1 send failure logs failure, warns, is not retried, and consumes allowance", async () => {
+	const h = await start();
+	let counter = 0;
+	const stall = () => emitStep(h, thinkingContent(longReasoning(`FailL1 ${counter++}`)));
+	try {
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
+		await h.emit("agent_start");
+		h.failNextSend(new Error("l1 boom"));
+		for (let i = 0; i < 3; i++) await stall();
+		assert.equal(h.sentUserMessages.length, 1);
+		let records = readLog();
+		assert.equal(records.length, 1);
+		assert.equal(records[0].kind, "failure");
+		assert.equal(records[0].level, "L1");
+		assert.equal(records[0].reason, "reasoning-only");
+		assert.equal(records[0].error, "l1 boom");
+		assert.ok(
+			h.notifications.some(
+				(entry) => entry.level === "warning" && entry.message.includes("failed to send L1 intervention") && entry.message.includes("l1 boom"),
+			),
+		);
+
+		await emitStep(h, visibleContent("Progress after failed steer."));
+		assert.equal(readLog().filter((record) => record.kind === "outcome").length, 0);
+		await emitStep(h, thinkingContent("Short thought."));
+		assert.equal(h.sentUserMessages.length, 1, "failed L1 is not retried");
+
+		for (let i = 0; i < 3; i++) await stall();
+		assert.equal(h.sentUserMessages.length, 2);
+		assert.equal(h.sentUserMessages.at(-1)?.content, L1_STEER_MESSAGE);
+		for (let i = 0; i < 3; i++) await stall();
+		assert.equal(h.sentUserMessages.at(-1)?.content, L2_REPORT_MESSAGE, "failed L1 consumed the first allowance");
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
+test("L2 send failure logs failure, warns, is not retried, and escalates to L3", async () => {
+	const h = await start();
+	const cycle = "abc".repeat(100);
+	try {
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
+		await h.emit("agent_start");
+		h.failNextSend(new Error("l2 boom"));
+		await emitStep(h, thinkingContent(cycle));
+		assert.equal(h.sentUserMessages.length, 1);
+		assert.equal(h.sentUserMessages[0].content, L2_REPORT_MESSAGE);
+		let records = readLog();
+		assert.equal(records.length, 1);
+		assert.equal(records[0].kind, "failure");
+		assert.equal(records[0].level, "L2");
+		assert.equal(records[0].reason, "tail-cycle");
+		assert.equal(records[0].error, "l2 boom");
+		assert.ok(
+			h.notifications.some(
+				(entry) => entry.level === "warning" && entry.message.includes("failed to send L2 intervention") && entry.message.includes("l2 boom"),
+			),
+		);
+
+		await emitStep(h, thinkingContent(cycle));
+		assert.equal(h.sentUserMessages.length, 1, "failed L2 is not retried");
+		assert.equal(h.aborts, 1);
+		records = readLog();
+		assert.deepEqual(
+			records.map((record) => `${record.kind}:${record.level}`),
+			["failure:L2", "intervention:L3"],
+		);
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
+test("equal silence and loopguard thresholds keep only loopguard and defer silence reminder", async () => {
+	const h = await start({ silenceReminder: { enabled: true, steps: 3 } });
+	let counter = 0;
+	const stall = () => emitStep(h, thinkingContent(longReasoning(`Precedence ${counter++}`)));
+	try {
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
+		await h.emit("agent_start");
+		for (let i = 0; i < 3; i++) await stall();
+		assert.equal(h.sentUserMessages.length, 1);
+		assert.equal(h.sentUserMessages[0].content, L1_STEER_MESSAGE);
+		assert.equal(readLog(silenceLogPath).filter((record) => record.kind === "reminder").length, 0);
+
+		await emitStep(h, thinkingContent("Short thought."));
+		assert.equal(h.sentUserMessages.length, 2);
+		assert.equal(h.sentUserMessages[1].content, SILENCE_REMINDER_MESSAGE, "deferred reminder fires on a later step");
+		assert.deepEqual(readLog(silenceLogPath).map((record) => record.kind), ["reminder"]);
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
+test("pending silence outcome is recorded when loopguard intervenes on the same step", async () => {
+	const h = await start({ silenceReminder: { enabled: true, steps: 1 }, maxThinkingSteps: 1 });
+	try {
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
+		await h.emit("agent_start");
+		await emitStep(h, thinkingContent("Short thought."));
+		assert.equal(h.sentUserMessages.length, 1);
+		assert.equal(h.sentUserMessages[0].content, SILENCE_REMINDER_MESSAGE);
+		assert.deepEqual(readLog(silenceLogPath).map((record) => record.kind), ["reminder"]);
+
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "next" });
+		await h.emit("agent_start");
+		await emitStep(h, thinkingContent(longReasoning("Pending outcome")));
+		assert.equal(h.sentUserMessages.length, 2);
+		assert.equal(h.sentUserMessages[1].content, L1_STEER_MESSAGE, "loopguard wins the completed step");
+		const silenceRecords = readLog(silenceLogPath);
+		assert.deepEqual(silenceRecords.map((record) => record.kind), ["reminder", "outcome"]);
+		assert.equal(silenceRecords[1].gotText, false, "pending silence outcome survives loopguard intervention");
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
 test("loop guard config is user-level only and invalid values warn and fall back", async () => {
 	const h = await start({
 		silenceReminder: { enabled: false },
@@ -498,6 +641,15 @@ test("summary script counts weekly L1/L2/L3 and progress after L1/L2", () => {
 			cwd: "/tmp",
 		},
 		{
+			kind: "failure",
+			level: "L2",
+			reason: "tail-cycle",
+			error: "boom",
+			sessionId: "s1",
+			timestamp: "2026-01-05T10:05:00.000Z",
+			cwd: "/tmp",
+		},
+		{
 			kind: "intervention",
 			level: "L1",
 			reason: "reasoning-only",
@@ -516,6 +668,9 @@ test("summary script counts weekly L1/L2/L3 and progress after L1/L2", () => {
 	assert.equal(stats.l2ProgressTrue, 0);
 	assert.equal(stats.l2ProgressFalse, 1);
 	assert.equal(stats.missingL2Outcomes, 0);
+	assert.equal(stats.failedL1, 0);
+	assert.equal(stats.failedL2, 1);
+	assert.equal(stats.failures, 1);
 	const weeks = Object.keys(stats.weeks);
 	assert.equal(weeks.length, 2);
 	assert.equal(stats.weeks[weeks[0]].L1 + stats.weeks[weeks[1]].L1, 2);
@@ -524,6 +679,7 @@ test("summary script counts weekly L1/L2/L3 and progress after L1/L2", () => {
 	writeFileSync(logPath, lines.map((line) => JSON.stringify(line)).join("\n"));
 	const output = execFileSync(process.execPath, [scriptPath, logPath], { encoding: "utf8" });
 	assert.match(output, /Interventions: L1=2 L2=1 L3=1/);
+	assert.match(output, /Failures: L1=0 L2=1/);
 	assert.match(output, /After L1: progress=true 1, progress=false 0, missing 1/);
 	assert.match(output, /After L2: progress=true 0, progress=false 1, missing 0/);
 	assert.equal(resolveLoopguardLogPath("custom.jsonl"), "custom.jsonl");

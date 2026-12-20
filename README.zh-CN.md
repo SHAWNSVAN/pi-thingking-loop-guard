@@ -79,9 +79,11 @@ pi -e git:github.com/SHAWNSVAN/pi-thingking-loop-guard
 
 在连续 8 个已完成且包含思考但没有可见文本的助手步骤后，扩展会发送一条引导消息，要求汇报进展、卡点和下一步（`请汇报当前进展、卡点、下一步。`）。该提醒不添加系统提示词、提示词段落或工具注册。它适用于所有会话和模型，包括执行器会话。
 
-包含可见文本的助手步骤会重置静默步骤计数。每个顶层用户轮次最多发送一次提醒；注入的引导消息不计为新的顶层轮次，也不会恢复额度。下一次顶层用户提示会恢复该轮次的额度。绝不会伪造缺失的结果：如果提醒后没有助手步骤完成，摘要会将其报告为缺失结果。
+包含可见文本的助手步骤会重置静默步骤计数。每个顶层用户轮次最多发送一次提醒；注入的引导消息不计为新的顶层轮次，也不会恢复额度。只有真正的顶层运行边界（`before_agent_start`）会恢复该轮次的提醒和循环防护额度；重试、压缩恢复、排队续跑和 `agent.continue()` 触发的低层 `agent_start` 不会。绝不会伪造缺失的结果：如果提醒后没有助手步骤完成，摘要会将其报告为缺失结果。
 
-提醒事件及下一个已完成助手步骤的结果会以 JSONL 追加写入。提醒记录包含 `kind: "reminder"`、`sessionId`、`timestamp`、`cwd`、`steps`，以及可用时的 `model`；结果记录包含 `kind: "outcome"`、`sessionId`、`timestamp`、`cwd`、`gotText`，以及可用时的 `model`。日志写入失败会发出警告，但不会中断提醒或会话。
+对于同一个已完成步骤，循环防护先于静默提醒判断。只要循环防护产生干预（包括排队中的 L1/L2 或 L3 中止），该步骤就不发送静默提醒；新到期的提醒会推迟到之后没有循环防护干预的步骤。已存在的待结算静默结果仍会被记录。
+
+提醒事件及下一个已完成助手步骤的结果会以 JSONL 追加写入。提醒记录包含 `kind: "reminder"`、`sessionId`、`timestamp`、`cwd`、`steps`，以及可用时的 `model`；结果记录包含 `kind: "outcome"`、`sessionId`、`timestamp`、`cwd`、`gotText`，以及可用时的 `model`。如果 `sendUserMessage()` 失败，扩展会写入带错误信息的 `kind: "failure"` 记录并发出警告，不写提醒记录、不创建待结算结果、不在本轮重试，但仍消耗本轮的提醒额度。日志写入失败会发出警告，但不会中断提醒或会话。
 
 ### 循环防护与干预
 
@@ -105,9 +107,11 @@ pi -e git:github.com/SHAWNSVAN/pi-thingking-loop-guard
 2. **L2 进度报告**：在两次 L1 干预后又连续 `maxThinkingSteps` 次软停滞，或确认硬信号时发送 `停。先报：进展、卡点、下一步。报完再继续。` 每轮最多一次 L2 干预。
 3. **L3 中止**：在 L2 后又连续 `maxThinkingSteps` 次软停滞，或 L2 后确认硬信号时触发。原因会写入可见状态行（`compact-transcript-loopguard`），并通过 `ctx.abort()` 中止当前操作，不会自动重试。
 
+每轮循环防护额度只在真正的顶层运行边界（`before_agent_start`）重置。重试、压缩恢复、排队续跑和 `agent.continue()` 触发的低层 `agent_start` 会保留当前额度。
+
 当 Pi 通过 `ui_prompt_start`/`ui_prompt_end` 报告由扩展持有的阻塞 UI 提示时，L1/L2 消息会排队，并在提示结束后发送。插件不会推断任意 `ask_user_question` 的内部行为。覆盖所有会话，包括执行器会话。
 
-干预及下一步结果会以 JSONL 追加写入。干预记录包含 `kind: "intervention"`、`level`（`L1`/`L2`/`L3`）、`reason`、`sessionId`、`timestamp`、`cwd`，以及可选的 `model`；结果记录包含 `kind: "outcome"`、`level`（`L1`/`L2`）、`gotProgress`（下一个已完成助手步骤中是否有可见文本或工具调用）、`sessionId`、`timestamp`、`cwd`，以及可选的 `model`。日志记录不增加常驻提示成本。
+干预及下一步结果会以 JSONL 追加写入。干预记录包含 `kind: "intervention"`、`level`（`L1`/`L2`/`L3`）、`reason`、`sessionId`、`timestamp`、`cwd`，以及可选的 `model`；结果记录包含 `kind: "outcome"`、`level`（`L1`/`L2`）、`gotProgress`（下一个已完成助手步骤中是否有可见文本或工具调用）、`sessionId`、`timestamp`、`cwd`，以及可选的 `model`。L1/L2 的 `sendUserMessage()` 失败时会写入包含 `level`、`reason`、`error`、会话字段及可选 `model` 的 `kind: "failure"` 记录；同时发出警告，不写干预记录、不创建待结算结果、不重试，但仍消耗该轮额度。日志记录不增加常驻提示成本。
 
 循环防护不添加系统提示词、提示词段落、工具注册或跨轮次冷却。
 
@@ -183,8 +187,8 @@ pi -e git:github.com/SHAWNSVAN/pi-thingking-loop-guard
 
 日志追加写入 `$PI_CODING_AGENT_DIR`（默认 `~/.pi/agent`）：
 
-- `compact-transcript-silence.jsonl`：提醒和结果记录。
-- `compact-transcript-loopguard.jsonl`：干预和结果记录。
+- `compact-transcript-silence.jsonl`：提醒、失败和结果记录。
+- `compact-transcript-loopguard.jsonl`：干预、失败和结果记录。
 
 汇总静默日志：
 
@@ -193,7 +197,7 @@ node scripts/summarize-silence.mjs [path-to-log]
 # 或：npm run summarize:silence -- [path-to-log]
 ```
 
-脚本默认使用静默日志路径，并报告提醒次数、结果、`gotText=true`/`gotText=false` 计数以及缺失结果。
+脚本默认使用静默日志路径，并报告提醒次数、失败次数、结果、`gotText=true`/`gotText=false` 计数以及缺失结果。
 
 汇总循环防护日志的总计和按周计数：
 
@@ -202,7 +206,7 @@ node scripts/summarize-loopguard.mjs [path-to-log]
 # 或：npm run summarize:loopguard -- [path-to-log]
 ```
 
-脚本报告 L1/L2/L3 干预计数、L1 和 L2 之后的进展（`gotProgress=true`/`false`）、缺失结果，以及按 ISO 周划分的明细。
+脚本报告 L1/L2/L3 干预计数、L1/L2 发送失败计数、L1 和 L2 之后的进展（`gotProgress=true`/`false`）、缺失结果，以及按 ISO 周划分的明细。
 
 ## 上游与本 fork 的修改
 

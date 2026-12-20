@@ -89,6 +89,10 @@ export function beginTopLevelTurn(state: SilenceReminderState): void {
 	state.remindedThisTurn = false;
 }
 
+export function markSilenceReminderDelivered(state: SilenceReminderState): void {
+	state.pendingOutcome = true;
+}
+
 export type SilenceStepInput = {
 	message?: unknown;
 	outcome?: unknown;
@@ -139,6 +143,7 @@ export function advanceSilenceState(
 	state: SilenceReminderState,
 	input: SilenceStepInput,
 	config: SilenceReminderConfig,
+	options: { suppressReminder?: boolean } = {},
 ): SilenceStepResult {
 	const step = classifyAssistantStep(input);
 	if (!step.accepted) return { kind: "ignored", remind: false };
@@ -159,9 +164,9 @@ export function advanceSilenceState(
 
 	state.streak += 1;
 	if (config.enabled && !state.remindedThisTurn && state.streak >= config.steps) {
+		if (options.suppressReminder) return { kind: "silent", outcome, remind: false };
 		state.remindedThisTurn = true;
 		state.streak = 0;
-		state.pendingOutcome = true;
 		return { kind: "silent", outcome, remind: true };
 	}
 	return { kind: "silent", outcome, remind: false };
@@ -207,7 +212,17 @@ export type SilenceOutcomeRecord = {
 	model?: SilenceModelInfo;
 };
 
-export type SilenceLogRecord = SilenceReminderRecord | SilenceOutcomeRecord;
+export type SilenceFailureRecord = {
+	kind: "failure";
+	error: string;
+	sessionId: string;
+	timestamp: string;
+	cwd: string;
+	steps: number;
+	model?: SilenceModelInfo;
+};
+
+export type SilenceLogRecord = SilenceReminderRecord | SilenceOutcomeRecord | SilenceFailureRecord;
 
 export function createSilenceReminderRecord(input: {
 	sessionId: string;
@@ -239,6 +254,25 @@ export function createSilenceOutcomeRecord(input: {
 		timestamp: input.timestamp,
 		cwd: input.cwd,
 		gotText: input.gotText,
+		...(input.model ? { model: input.model } : {}),
+	};
+}
+
+export function createSilenceFailureRecord(input: {
+	error: string;
+	sessionId: string;
+	timestamp: string;
+	cwd: string;
+	steps: number;
+	model?: SilenceModelInfo;
+}): SilenceFailureRecord {
+	return {
+		kind: "failure",
+		error: input.error,
+		sessionId: input.sessionId,
+		timestamp: input.timestamp,
+		cwd: input.cwd,
+		steps: input.steps,
 		...(input.model ? { model: input.model } : {}),
 	};
 }

@@ -13,11 +13,13 @@ import { join } from "node:path";
 import {
 	advanceSilenceState,
 	beginTopLevelTurn,
+	createSilenceFailureRecord,
 	createSilenceOutcomeRecord,
 	createSilenceReminderRecord,
 	createSilenceState,
 	DEFAULT_SILENCE_CONFIG,
 	loadSilenceConfig,
+	markSilenceReminderDelivered,
 	modelInfoFrom,
 	SILENCE_LOG_FILENAME,
 	SILENCE_REMINDER_MESSAGE,
@@ -26,6 +28,7 @@ import {
 } from "./silence-reminder.ts";
 import {
 	beginTopLevelLoopguardTurn,
+	createLoopFailureRecord,
 	createLoopInterventionRecord,
 	createLoopOutcomeRecord,
 	createLoopguardState,
@@ -1138,28 +1141,68 @@ async function sendLoopguardMessage(
 	model = modelInfoFrom(ctx.model),
 ): Promise<void> {
 	const timestamp = new Date().toISOString();
-	appendLoopguardLog(
-		createLoopInterventionRecord({
-			level,
-			reason,
-			sessionId: silenceSessionId(ctx),
-			timestamp,
-			cwd: ctx.cwd,
-			model,
-		}),
-		ctx,
-	);
-	markInterventionDelivered(state.loopState, level);
+	const sessionId = silenceSessionId(ctx);
+	const cwd = ctx.cwd;
 	try {
 		const message = level === "L1" ? L1_STEER_MESSAGE : L2_REPORT_MESSAGE;
 		const pending = pi.sendUserMessage(message, { deliverAs: "steer" }) as unknown;
 		if (pending && typeof (pending as PromiseLike<void>).then === "function") await pending;
 	} catch (error) {
+		const errorMessage = error instanceof Error ? error.message : String(error);
+		appendLoopguardLog(
+			createLoopFailureRecord({ level, reason, error: errorMessage, sessionId, timestamp, cwd, model }),
+			ctx,
+		);
 		ctx.ui.notify(
-			`Compact transcript loop guard: failed to send ${level} intervention: ${error instanceof Error ? error.message : String(error)}`,
+			`Compact transcript loop guard: failed to send ${level} intervention: ${errorMessage}`,
 			"warning",
 		);
+		return;
 	}
+	appendLoopguardLog(
+		createLoopInterventionRecord({ level, reason, sessionId, timestamp, cwd, model }),
+		ctx,
+	);
+	markInterventionDelivered(state.loopState, level);
+}
+
+async function sendSilenceReminder(pi: ExtensionAPI, ctx: ExtensionContext, model: ReturnType<typeof modelInfoFrom>): Promise<void> {
+	const sessionId = silenceSessionId(ctx);
+	const timestamp = new Date().toISOString();
+	const cwd = ctx.cwd;
+	try {
+		const pending = pi.sendUserMessage(SILENCE_REMINDER_MESSAGE, { deliverAs: "steer" }) as unknown;
+		if (pending && typeof (pending as PromiseLike<void>).then === "function") await pending;
+	} catch (error) {
+		const errorMessage = error instanceof Error ? error.message : String(error);
+		appendSilenceLog(
+			createSilenceFailureRecord({
+				error: errorMessage,
+				sessionId,
+				timestamp,
+				cwd,
+				steps: state.silenceConfig.steps,
+				model,
+			}),
+			ctx,
+		);
+		ctx.ui.notify(
+			`Compact transcript silence reminder: failed to send reminder: ${errorMessage}`,
+			"warning",
+		);
+		return;
+	}
+	markSilenceReminderDelivered(state.silenceState);
+	appendSilenceLog(
+		createSilenceReminderRecord({
+			sessionId,
+			timestamp,
+			cwd,
+			steps: state.silenceConfig.steps,
+			model,
+		}),
+		ctx,
+	);
 }
 
 async function flushLoopguardPromptQueue(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void> {
@@ -1382,11 +1425,14 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		ctx.ui.setWorkingMessage();
 	});
 
-	pi.on("agent_start", (_event, ctx) => {
-		state.agentActive = true;
+	pi.on("before_agent_start", (_event, ctx) => {
 		beginTopLevelTurn(state.silenceState);
 		beginTopLevelLoopguardTurn(state.loopState);
 		ctx.ui.setStatus(LOOPGUARD_STATUS_KEY, undefined);
+	});
+
+	pi.on("agent_start", (_event, ctx) => {
+		state.agentActive = true;
 		captureTheme(ctx);
 		resetToolRun();
 		state.runStats = newRunStats();
@@ -1406,58 +1452,49 @@ export default function compactTranscript(pi: ExtensionAPI) {
 	});
 
 	pi.on("turn_end", async (event, ctx) => {
-		const result = advanceSilenceState(
-			state.silenceState,
-			{ message: event.message, outcome: (event as { outcome?: unknown }).outcome },
-			state.silenceConfig,
-		);
 		const sessionId = silenceSessionId(ctx);
 		const timestamp = new Date().toISOString();
 		const cwd = ctx.cwd;
 		const model = modelInfoFrom(ctx.model) ?? modelInfoFrom(event.message);
-		if (result.outcome) {
-			appendSilenceLog(
-				createSilenceOutcomeRecord({ sessionId, timestamp, cwd, gotText: result.outcome.gotText, model }),
-				ctx,
-			);
-		}
-		if (result.remind) {
-			appendSilenceLog(
-				createSilenceReminderRecord({
-					sessionId,
-					timestamp,
-					cwd,
-					steps: state.silenceConfig.steps,
-					model,
-				}),
-				ctx,
-			);
-			try {
-				const pending = pi.sendUserMessage(SILENCE_REMINDER_MESSAGE, { deliverAs: "steer" }) as unknown;
-				if (pending && typeof (pending as PromiseLike<void>).then === "function") await pending;
-			} catch (error) {
-				ctx.ui.notify(
-					`Compact transcript silence reminder: failed to send reminder: ${error instanceof Error ? error.message : String(error)}`,
-					"warning",
-				);
-			}
-		}
-
 		const step = classifyAssistantStep({
 			message: event.message,
 			outcome: (event as { outcome?: unknown }).outcome,
 			toolResults: (event as { toolResults?: unknown }).toolResults,
 		});
-		if (!step.accepted) return;
-		const loopResult = processLoopguardStep(
-			state.loopState,
-			{
-				visibleText: step.visibleText,
-				hasToolCall: step.hasToolCall,
-				thinking: step.thinking,
-			},
-			state.reasoningConfig,
+		const loopResult = step.accepted
+			? processLoopguardStep(
+					state.loopState,
+					{
+						visibleText: step.visibleText,
+						hasToolCall: step.hasToolCall,
+						thinking: step.thinking,
+					},
+					state.reasoningConfig,
+				)
+			: undefined;
+		const intervention = loopResult?.intervention;
+		const silenceResult = advanceSilenceState(
+			state.silenceState,
+			{ message: event.message, outcome: (event as { outcome?: unknown }).outcome },
+			state.silenceConfig,
+			{ suppressReminder: Boolean(intervention) },
 		);
+		if (silenceResult.outcome) {
+			appendSilenceLog(
+				createSilenceOutcomeRecord({
+					sessionId,
+					timestamp,
+					cwd,
+					gotText: silenceResult.outcome.gotText,
+					model,
+				}),
+				ctx,
+			);
+		}
+		if (silenceResult.remind) {
+			await sendSilenceReminder(pi, ctx, model);
+		}
+		if (!loopResult) return;
 		for (const outcome of loopResult.outcomes ?? []) {
 			appendLoopguardLog(
 				createLoopOutcomeRecord({
@@ -1471,7 +1508,6 @@ export default function compactTranscript(pi: ExtensionAPI) {
 				ctx,
 			);
 		}
-		const intervention = loopResult.intervention;
 		if (!intervention) return;
 		if (intervention.level === "L3") {
 			appendLoopguardLog(
