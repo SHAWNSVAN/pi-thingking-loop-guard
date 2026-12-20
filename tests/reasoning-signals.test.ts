@@ -146,6 +146,7 @@ test("reasoning-only step counts only long thinking with no text or tool call", 
 	);
 	assert.equal(withText.progress, true);
 	assert.equal(withText.softReason, undefined);
+	assert.equal(withText.hardReason, undefined);
 
 	const withTool = evaluateCompletedStep(
 		{ visibleText: false, hasToolCall: true, thinking: long },
@@ -153,6 +154,20 @@ test("reasoning-only step counts only long thinking with no text or tool call", 
 	);
 	assert.equal(withTool.progress, true);
 	assert.equal(withTool.softReason, undefined);
+	assert.equal(withTool.hardReason, undefined);
+});
+
+test("visible progress suppresses hard signals in the same completed step", () => {
+	const cycle = "abc".repeat(100);
+	for (const extra of [
+		{ visibleText: true, hasToolCall: false },
+		{ visibleText: false, hasToolCall: true },
+	]) {
+		const result = evaluateCompletedStep({ ...extra, thinking: cycle }, config);
+		assert.equal(result.progress, true);
+		assert.equal(result.hardReason, undefined);
+		assert.equal(result.softReason, undefined);
+	}
 });
 
 test("material restatement uses containment of qualifying sentences", () => {

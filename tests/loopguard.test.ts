@@ -175,6 +175,36 @@ test("soft counter ignores short bursts, clears on progress, and resets restatem
 	assert.equal(state.softStalls, 0, "a tool call clears the soft counter");
 });
 
+test("visible progress suppresses hard signals and clears the soft counter", () => {
+	const state = createLoopguardState();
+	const cycle = "abc".repeat(100);
+	processLoopguardStep(state, step(longReasoning("Stall before text")), config);
+	processLoopguardStep(state, step(longReasoning("Stall before text 2")), config);
+	assert.equal(state.softStalls, 2);
+
+	const withText = processLoopguardStep(state, step(cycle, { visibleText: "Progress" }), config);
+	assert.equal(withText.hardReason, undefined);
+	assert.equal(withText.intervention, undefined);
+	assert.equal(state.softStalls, 0);
+
+	processLoopguardStep(state, step(longReasoning("Stall before tool")), config);
+	processLoopguardStep(state, step(longReasoning("Stall before tool 2")), config);
+	assert.equal(state.softStalls, 2);
+
+	const withTool = processLoopguardStep(state, step(cycle, { toolCall: true }), config);
+	assert.equal(withTool.hardReason, undefined);
+	assert.equal(withTool.intervention, undefined);
+	assert.equal(state.softStalls, 0);
+
+	state.l2Count = 1;
+	state.softStalls = 2;
+	const afterL2 = processLoopguardStep(state, step(cycle, { visibleText: "Still progress" }), config);
+	assert.equal(afterL2.hardReason, undefined);
+	assert.equal(afterL2.intervention, undefined);
+	assert.equal(state.aborted, false);
+	assert.equal(state.softStalls, 0);
+});
+
 test("hard signals trigger L2 directly and L3 after L2 without automatic retry", () => {
 	const state = createLoopguardState();
 	const hard = step("abc".repeat(100));
@@ -206,6 +236,37 @@ test("interventions queue while a UI prompt is active and flush on prompt end", 
 	markInterventionDelivered(state, "L1");
 	const outcome = processLoopguardStep(state, step(longReasoning("Queued outcome")), config);
 	assert.deepEqual(outcome.outcomes, [{ level: "L1", gotProgress: false }]);
+});
+
+test("hard-signal-shaped thinking with text or a tool call is progress end-to-end", async () => {
+	const h = await start();
+	try {
+		await h.emit("agent_start");
+		const cycle = "abc".repeat(100);
+		await emitStep(h, [...thinkingContent(cycle), ...visibleContent("Fixed the issue.")]);
+		await emitStep(h, [
+			...thinkingContent(cycle),
+			{ type: "toolCall", id: "call-1", name: "read", arguments: {} },
+		]);
+		assert.equal(h.sentUserMessages.length, 0);
+		assert.equal(h.aborts, 0);
+		assert.equal(
+			h.statuses.filter(
+				(entry) => entry.key === LOOPGUARD_STATUS_KEY && entry.text !== undefined,
+			).length,
+			0,
+		);
+		assert.equal(readLog().filter((record) => record.kind === "intervention").length, 0);
+
+		await emitStep(h, thinkingContent(longReasoning("After progress 1")));
+		await emitStep(h, thinkingContent(longReasoning("After progress 2")));
+		assert.equal(h.sentUserMessages.length, 0, "progress cleared the soft stall counter");
+		await emitStep(h, thinkingContent(longReasoning("After progress 3")));
+		assert.equal(h.sentUserMessages.length, 1);
+		assert.equal(h.sentUserMessages[0].content, L1_STEER_MESSAGE);
+	} finally {
+		await h.emit("session_shutdown");
+	}
 });
 
 test("hard signal detection continues while waiting but is applied at the completed step", async () => {

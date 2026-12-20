@@ -314,8 +314,8 @@ export function evaluateCompletedStep(
 	config: ReasoningSignalConfig,
 ): CompletedStepSignals {
 	const progress = step.visibleText || step.hasToolCall;
+	if (progress) return { progress: true };
 	const hardReason = detectHardSignal(step.thinking, config);
-	if (progress) return { progress, ...(hardReason ? { hardReason } : {}) };
 
 	let softReason: SoftStallReason | undefined;
 	if (detectMaterialRestatement(step.thinking, step.previousThinking, config)) {

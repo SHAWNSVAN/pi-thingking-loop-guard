@@ -135,6 +135,8 @@ Hard signals are high-confidence and bypass soft-stall accumulation:
 
 Stream updates only collect a provisional hard-signal candidate; confirmation and intervention happen when the assistant step completes, so a repetitive early prefix that recovers does not abort useful thinking.
 
+Visible progress dominates hard signals for the same completed step: if a completed assistant step has visible text or a tool call, hard-signal-shaped thinking is suppressed for that step. It triggers no L1/L2/L3 intervention, writes no loopguard status row or intervention log record, and clears the soft-stall counter.
+
 Intervention levels per top-level user turn:
 
 1. **L1 steer** after `maxThinkingSteps` soft stalls: `别再推导了。直接动手，或说清缺什么信息。` Resets the soft counter. Maximum two L1 interventions per turn.
