@@ -269,7 +269,7 @@ test("hard-signal-shaped thinking with text or a tool call is progress end-to-en
 	}
 });
 
-test("hard signal detection continues while waiting but is applied at the completed step", async () => {
+test("hard signal detection is applied at the completed step", async () => {
 	const h = await start();
 	try {
 		await h.emit("agent_start");
@@ -278,7 +278,7 @@ test("hard signal detection continues while waiting but is applied at the comple
 			assistantMessageEvent: { type: "thinking_delta", delta: cycle },
 			message: { role: "assistant", content: [{ type: "thinking", thinking: cycle }] },
 		});
-		assert.equal(h.sentUserMessages.length, 0, "stream candidate must not intervene");
+		assert.equal(h.sentUserMessages.length, 0, "thinking updates must not intervene");
 		assert.equal(h.aborts, 0);
 
 		await emitStep(h, thinkingContent(longReasoning("Recovered")));

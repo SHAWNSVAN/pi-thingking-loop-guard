@@ -11,7 +11,6 @@ import {
 	loadReasoningSignalConfig,
 	noveltyStats,
 	parseReasoningSignalConfig,
-	ReasoningStreamMonitor,
 	reasoningUnits,
 	trailingReasoningCycle,
 } from "../extensions/reasoning-signals.ts";
@@ -277,19 +276,11 @@ test("completed step classification ignores aborted, error, and non-assistant me
 	);
 });
 
-test("stream monitor collects provisional candidates while completed detection confirms final text", () => {
-	const monitor = new ReasoningStreamMonitor(config);
+test("completed hard detection confirms repeated text but not a recovered prefix", () => {
 	const cycle = "abc".repeat(100);
-	for (let i = 0; i < cycle.length; i += 20) monitor.push(cycle.slice(i, i + 20));
-	assert.equal(monitor.provisional, "tail-cycle");
-	assert.ok(monitor.textLength >= 300);
-
 	const resolved = `${cycle}\n${uniqueSentences(90, "Recovered")}`;
 	assert.equal(detectHardSignal(resolved, config), undefined, "early repetition is not confirmed after real progress");
 
-	monitor.reset();
 	const repeated = Array.from({ length: 72 }, () => "一样的句子反复出现。").join("\n");
-	monitor.sync(repeated);
-	assert.ok(monitor.provisional === "novelty" || monitor.provisional === "tail-cycle");
 	assert.equal(detectHardSignal(repeated, config) !== undefined, true);
 });

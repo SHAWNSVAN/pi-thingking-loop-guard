@@ -42,9 +42,7 @@ import {
 import {
 	classifyAssistantStep,
 	DEFAULT_REASONING_SIGNAL_CONFIG,
-	extractThinkingText,
 	loadReasoningSignalConfig,
-	ReasoningStreamMonitor,
 	type ReasoningSignalConfig,
 } from "./reasoning-signals.ts";
 
@@ -113,7 +111,6 @@ type RuntimeState = {
 	silenceState: SilenceReminderState;
 	reasoningConfig: ReasoningSignalConfig;
 	loopState: LoopguardState;
-	streamMonitor: ReasoningStreamMonitor;
 	toolsById: Map<string, ToolInfo>;
 	currentBurst: ToolInfo[];
 	hiddenToolIds: Set<string>;
@@ -215,7 +212,6 @@ function getState(): RuntimeState {
 		silenceState: createSilenceState(),
 		reasoningConfig: { ...DEFAULT_REASONING_SIGNAL_CONFIG },
 		loopState: createLoopguardState(),
-		streamMonitor: new ReasoningStreamMonitor(DEFAULT_REASONING_SIGNAL_CONFIG),
 		toolsById: new Map(),
 		currentBurst: [],
 		hiddenToolIds: new Set(),
@@ -235,7 +231,6 @@ function getState(): RuntimeState {
 	runtimeState.silenceState ??= createSilenceState();
 	runtimeState.reasoningConfig ??= { ...DEFAULT_REASONING_SIGNAL_CONFIG };
 	runtimeState.loopState ??= createLoopguardState();
-	runtimeState.streamMonitor ??= new ReasoningStreamMonitor(runtimeState.reasoningConfig);
 	runtimeState.thinkingHidden ??= true;
 	return runtimeState;
 }
@@ -1362,7 +1357,6 @@ export default function compactTranscript(pi: ExtensionAPI) {
 			(message) => ctx.ui.notify(message, "warning"),
 		);
 		state.loopState = createLoopguardState();
-		state.streamMonitor = new ReasoningStreamMonitor(state.reasoningConfig);
 		captureTheme(ctx);
 		// Drop all per-tool state and component registries from the previous
 		// session; stale burst counts otherwise corrupt the rebuilt transcript
@@ -1392,7 +1386,6 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		state.agentActive = true;
 		beginTopLevelTurn(state.silenceState);
 		beginTopLevelLoopguardTurn(state.loopState);
-		state.streamMonitor.reset();
 		ctx.ui.setStatus(LOOPGUARD_STATUS_KEY, undefined);
 		captureTheme(ctx);
 		resetToolRun();
@@ -1409,7 +1402,6 @@ export default function compactTranscript(pi: ExtensionAPI) {
 	});
 
 	pi.on("turn_start", (_event, ctx) => {
-		state.streamMonitor.reset();
 		captureTheme(ctx);
 	});
 
@@ -1456,7 +1448,6 @@ export default function compactTranscript(pi: ExtensionAPI) {
 			outcome: (event as { outcome?: unknown }).outcome,
 			toolResults: (event as { toolResults?: unknown }).toolResults,
 		});
-		state.streamMonitor.reset();
 		if (!step.accepted) return;
 		const loopResult = processLoopguardStep(
 			state.loopState,
@@ -1517,15 +1508,6 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		const type = event.assistantMessageEvent?.type;
 		if (typeof type === "string" && type.startsWith("thinking_")) {
 			updateCurrentThoughtFromMessage(event.message);
-			const snapshot = extractThinkingText(event.message);
-			const delta =
-				typeof event.assistantMessageEvent?.delta === "string"
-					? event.assistantMessageEvent.delta
-					: typeof event.assistantMessageEvent?.content === "string"
-						? event.assistantMessageEvent.content
-						: "";
-			if (snapshot) state.streamMonitor.sync(snapshot);
-			else if (delta) state.streamMonitor.push(delta);
 		}
 		if (textSignalHasVisibleContent(event.assistantMessageEvent)) {
 			const messageHasToolCall = Array.isArray(event.message?.content) && event.message.content.some((content: any) => content.type === "toolCall");
