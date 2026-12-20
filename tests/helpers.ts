@@ -32,13 +32,21 @@ type ToolResult = {
  * Loads the extension against a fake pi and drives it the way pi does:
  * extension events plus the ToolExecutionComponent calls pi makes for each tool.
  */
-export function harness({ theme = plainTheme, trusted = false, cwd = process.cwd() } = {}) {
+export function harness({
+	theme = plainTheme,
+	trusted = false,
+	cwd = process.cwd(),
+	sessionId = "test-session",
+	model = { provider: "test-provider", id: "test-model" } as any,
+} = {}) {
 	initTheme("dark", false);
 	const handlers = new Map<string, Function>();
 	const commands = new Map<string, any>();
 	const renderers = new Map<string, Function>();
 	const entries: Array<{ type: string; data: any }> = [];
 	const notifications: Array<{ message: string; level: string }> = [];
+	const sentUserMessages: Array<{ content: any; options: any }> = [];
+	let nextSendFailure: unknown;
 	let branch: unknown[] = [];
 	const tui = { requestRender() {} } as unknown as TUI;
 	const components = new Map<string, ToolExecutionComponent>();
@@ -53,8 +61,9 @@ export function harness({ theme = plainTheme, trusted = false, cwd = process.cwd
 		},
 		cwd,
 		mode: "tui",
+		model,
 		isProjectTrusted: () => trusted,
-		sessionManager: { getBranch: () => branch },
+		sessionManager: { getBranch: () => branch, getSessionId: () => sessionId },
 	} as unknown as ExtensionContext;
 
 	const pi = {
@@ -62,6 +71,14 @@ export function harness({ theme = plainTheme, trusted = false, cwd = process.cwd
 		registerCommand: (name: string, command: unknown) => commands.set(name, command),
 		registerEntryRenderer: (type: string, renderer: Function) => renderers.set(type, renderer),
 		appendEntry: (type: string, data: unknown) => entries.push({ type, data }),
+		sendUserMessage: (content: any, options: any) => {
+			sentUserMessages.push({ content, options });
+			if (nextSendFailure !== undefined) {
+				const failure = nextSendFailure;
+				nextSendFailure = undefined;
+				return Promise.reject(failure);
+			}
+		},
 	} as unknown as ExtensionAPI;
 	compactTranscript(pi);
 
@@ -80,6 +97,10 @@ export function harness({ theme = plainTheme, trusted = false, cwd = process.cwd
 		emit,
 		entries,
 		notifications,
+		sentUserMessages,
+		failNextSend: (error: unknown = new Error("send failed")) => {
+			nextSendFailure = error;
+		},
 		components,
 		/** Session entries pi replays on session_start (e.g. /compact-transcript toggles). */
 		setBranch: (next: unknown[]) => {

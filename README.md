@@ -83,6 +83,41 @@ Example:
 
 Configuration is resolved in this order (highest priority first): current-session `/compact-transcript on|off`, trusted project configuration, user-wide configuration, then the built-in defaults (`enabled: true`, `summaryStyle: "plain"`, `highlightToolActions: false`). Project configuration is ignored unless Pi reports the project as trusted. Missing files, invalid JSON, and unsupported values are ignored and the next fallback is used. Session toggles remain stored in the existing session entries, and legacy mode values remain supported.
 
+## Silence reminder
+
+After 8 consecutive completed assistant steps that contain thinking but no visible text, the extension sends one steer message asking for progress, blockers, and next step (`请汇报当前进展、卡点、下一步。`). The reminder adds no system prompt, prompt section, or tool registration. It applies to every session and model, including executor sessions.
+
+Configure it only in the user-wide file `~/.pi/agent/compact-transcript.json` (or `$PI_CODING_AGENT_DIR/compact-transcript.json`):
+
+```json
+{
+  "silenceReminder": {
+    "enabled": true,
+    "steps": 8
+  }
+}
+```
+
+| Option | Values | Default | Description |
+| --- | --- | --- | --- |
+| `silenceReminder.enabled` | `true`, `false` | `true` | Turns the silence reminder on or off. |
+| `silenceReminder.steps` | positive integer | `8` | Consecutive thinking-only assistant steps before one reminder. |
+
+Project `.pi/compact-transcript.json` files never change reminder behavior, even when trusted. Missing or malformed user config falls back to the defaults; invalid reminder values emit a warning and use the default for that field.
+
+A visible-text assistant step resets the silent-step streak. At most one reminder is sent per top-level user turn; the injected steer message does not count as a new top-level turn or restore the allowance. The next top-level user prompt restores the allowance for that turn. A missing outcome is never fabricated: if no assistant step completes after a reminder, the summary reports it as a missing outcome.
+
+Reminder events and the next completed assistant step's outcome are appended as JSONL to `$PI_CODING_AGENT_DIR/compact-transcript-silence.jsonl` (default `~/.pi/agent/compact-transcript-silence.jsonl`). Reminder records contain `kind: "reminder"`, `sessionId`, `timestamp`, `cwd`, `steps`, and `model` when available; outcome records contain `kind: "outcome"`, `sessionId`, `timestamp`, `cwd`, `gotText`, and `model` when available. Log write failures warn and do not stop the reminder or session.
+
+Summarize the log with:
+
+```bash
+node scripts/summarize-silence.mjs [path-to-log]
+# or: npm run summarize:silence -- [path-to-log]
+```
+
+The script defaults to the log path above and reports reminder count, outcomes, `gotText=true`/`gotText=false` counts, and missing outcomes.
+
 ## Commands
 
 ```text
@@ -95,6 +130,6 @@ Toggling re-renders the visible transcript immediately — no reload needed. Wri
 
 ## Notes
 
-This extension changes display only — tool execution is still handled by pi and any other extensions that registered or override tools.
+This extension changes display and adds the optional silence reminder only — tool execution is still handled by pi and any other extensions that registered or override tools.
 
 Compact rendering uses pi's public exported TUI components where available. Burst compaction and thinking suppression rely on pi's current TUI internals; if a future pi release changes those, the affected rows fall back to pi's normal rendering.

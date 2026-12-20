@@ -7,9 +7,23 @@ import {
 	ToolExecutionComponent,
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import {
+	advanceSilenceState,
+	beginTopLevelTurn,
+	createSilenceOutcomeRecord,
+	createSilenceReminderRecord,
+	createSilenceState,
+	DEFAULT_SILENCE_CONFIG,
+	loadSilenceConfig,
+	modelInfoFrom,
+	SILENCE_LOG_FILENAME,
+	SILENCE_REMINDER_MESSAGE,
+	type SilenceReminderConfig,
+	type SilenceReminderState,
+} from "./silence-reminder.ts";
 
 // Older versions of this extension wrote a footer status under this key; it is
 // kept only to clear that status once per session for users upgrading in place.
@@ -72,6 +86,8 @@ type SummaryData = {
 
 type RuntimeState = {
 	config: CompactTranscriptConfig;
+	silenceConfig: SilenceReminderConfig;
+	silenceState: SilenceReminderState;
 	toolsById: Map<string, ToolInfo>;
 	currentBurst: ToolInfo[];
 	hiddenToolIds: Set<string>;
@@ -169,6 +185,8 @@ function getState(): RuntimeState {
 	const globalWithState = globalThis as typeof globalThis & { [STATE_KEY]?: RuntimeState };
 	globalWithState[STATE_KEY] ??= {
 		config: { ...DEFAULT_CONFIG },
+		silenceConfig: { ...DEFAULT_SILENCE_CONFIG },
+		silenceState: createSilenceState(),
 		toolsById: new Map(),
 		currentBurst: [],
 		hiddenToolIds: new Set(),
@@ -184,6 +202,8 @@ function getState(): RuntimeState {
 	// /reload keeps the global object alive; initialize fields added by newer
 	// versions when an older extension instance created the state object.
 	runtimeState.config = normalizeConfig(runtimeState.config);
+	runtimeState.silenceConfig ??= { ...DEFAULT_SILENCE_CONFIG };
+	runtimeState.silenceState ??= createSilenceState();
 	runtimeState.thinkingHidden ??= true;
 	return runtimeState;
 }
@@ -1045,6 +1065,29 @@ function appendRunSummary(pi: ExtensionAPI) {
 	pi.appendEntry(SUMMARY_ENTRY_TYPE, data);
 }
 
+function silenceLogPath(): string {
+	return join(getAgentDir(), SILENCE_LOG_FILENAME);
+}
+
+function appendSilenceLog(record: unknown, ctx: ExtensionContext): void {
+	try {
+		appendFileSync(silenceLogPath(), `${JSON.stringify(record)}\n`, "utf8");
+	} catch (error) {
+		ctx.ui.notify(
+			`Compact transcript silence reminder: could not write log ${silenceLogPath()}: ${error instanceof Error ? error.message : String(error)}`,
+			"warning",
+		);
+	}
+}
+
+function silenceSessionId(ctx: ExtensionContext): string {
+	try {
+		return ctx.sessionManager?.getSessionId?.() ?? "";
+	} catch {
+		return "";
+	}
+}
+
 function restoreConfigFromBranch(ctx: ExtensionContext) {
 	let nextConfig = loadConfigFromFiles(ctx);
 	for (const entry of ctx.sessionManager.getBranch()) {
@@ -1225,6 +1268,10 @@ export default function compactTranscript(pi: ExtensionAPI) {
 
 	pi.on("session_start", async (event, ctx) => {
 		restoreConfigFromBranch(ctx);
+		state.silenceConfig = loadSilenceConfig(join(getAgentDir(), "compact-transcript.json"), (message) =>
+			ctx.ui.notify(message, "warning"),
+		);
+		state.silenceState = createSilenceState();
 		captureTheme(ctx);
 		// Drop all per-tool state and component registries from the previous
 		// session; stale burst counts otherwise corrupt the rebuilt transcript
@@ -1250,6 +1297,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 
 	pi.on("agent_start", (_event, ctx) => {
 		state.agentActive = true;
+		beginTopLevelTurn(state.silenceState);
 		captureTheme(ctx);
 		resetToolRun();
 		state.runStats = newRunStats();
@@ -1266,6 +1314,44 @@ export default function compactTranscript(pi: ExtensionAPI) {
 
 	pi.on("turn_start", (_event, ctx) => {
 		captureTheme(ctx);
+	});
+
+	pi.on("turn_end", async (event, ctx) => {
+		const result = advanceSilenceState(
+			state.silenceState,
+			{ message: event.message, outcome: (event as { outcome?: unknown }).outcome },
+			state.silenceConfig,
+		);
+		const sessionId = silenceSessionId(ctx);
+		const timestamp = new Date().toISOString();
+		const cwd = ctx.cwd;
+		const model = modelInfoFrom(ctx.model) ?? modelInfoFrom(event.message);
+		if (result.outcome) {
+			appendSilenceLog(
+				createSilenceOutcomeRecord({ sessionId, timestamp, cwd, gotText: result.outcome.gotText, model }),
+				ctx,
+			);
+		}
+		if (!result.remind) return;
+		appendSilenceLog(
+			createSilenceReminderRecord({
+				sessionId,
+				timestamp,
+				cwd,
+				steps: state.silenceConfig.steps,
+				model,
+			}),
+			ctx,
+		);
+		try {
+			const pending = pi.sendUserMessage(SILENCE_REMINDER_MESSAGE, { deliverAs: "steer" }) as unknown;
+			if (pending && typeof (pending as PromiseLike<void>).then === "function") await pending;
+		} catch (error) {
+			ctx.ui.notify(
+				`Compact transcript silence reminder: failed to send reminder: ${error instanceof Error ? error.message : String(error)}`,
+				"warning",
+			);
+		}
 	});
 
 	pi.on("message_update", (event, ctx) => {

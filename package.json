@@ -26,12 +26,17 @@
     ],
     "image": "https://raw.githubusercontent.com/avhagedorn/pi-compact-transcript/main/assets/with-extension.png"
   },
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "summarize:silence": "node scripts/summarize-silence.mjs"
+  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=0.79.7",
     "@earendil-works/pi-tui": "*"
   },
   "files": [
     "extensions",
+    "scripts",
     "assets",
     "README.md",
     "LICENSE"
