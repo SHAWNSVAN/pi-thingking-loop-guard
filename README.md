@@ -21,7 +21,7 @@ thinking-loop guard and an independent silence reminder. This fork is based on
 ## Install
 
 ```bash
-pi install npm:@shawsvan/pi-thingking-loop-guard
+pi install npm:@shawn-svan/pi-thingking-loop-guard
 ```
 
 Or from GitHub:
@@ -209,14 +209,14 @@ The script reports L1/L2/L3 intervention counts, progress after L1 and L2 (`gotP
 
 This repository is a personal fork of
 [avhagedorn/pi-compact-transcript](https://github.com/avhagedorn/pi-compact-transcript),
-renamed to `pi-thingking-loop-guard` (`@shawsvan/pi-thingking-loop-guard`).
+renamed to `pi-thingking-loop-guard` (`@shawn-svan/pi-thingking-loop-guard`).
 It has no affiliation with upstream and makes no support commitment.
 
 Changes in this fork:
 
 - Added a conservative thinking-loop guard with soft-stall and hard-signal detection, L1/L2/L3 interventions, JSONL logging, and a log summarizer. It evaluates completed assistant steps only; streaming thinking deltas do not trigger interventions. It adds no resident system prompt, prompt section, tool registration, or cross-turn cooldown.
 - Added an independent silence reminder for consecutive thinking-only completed assistant steps, configured in the user-wide config with its own JSONL log and summarizer.
-- Renamed the package and repository to `@shawsvan/pi-thingking-loop-guard` / `SHAWNSVAN/pi-thingking-loop-guard`.
+- Renamed the package and repository to `@shawn-svan/pi-thingking-loop-guard` / `SHAWNSVAN/pi-thingking-loop-guard`.
 - Retained the compact transcript rendering, commentary framing, tool previews and bursts, and run summaries from upstream.
 
 Behavior reference only (not a dependency):

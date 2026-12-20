@@ -20,7 +20,7 @@
 ## 安装
 
 ```bash
-pi install npm:@shawsvan/pi-thingking-loop-guard
+pi install npm:@shawn-svan/pi-thingking-loop-guard
 ```
 
 或从 GitHub 安装：
@@ -208,14 +208,14 @@ node scripts/summarize-loopguard.mjs [path-to-log]
 
 本仓库是
 [avhagedorn/pi-compact-transcript](https://github.com/avhagedorn/pi-compact-transcript)
-的个人 fork，重命名为 `pi-thingking-loop-guard`（`@shawsvan/pi-thingking-loop-guard`）。
+的个人 fork，重命名为 `pi-thingking-loop-guard`（`@shawn-svan/pi-thingking-loop-guard`）。
 与上游无隶属关系，不承诺支持。
 
 本 fork 的修改：
 
 - 增加保守的思考循环防护，包括软停滞与硬信号检测、L1/L2/L3 干预、JSONL 日志和日志汇总脚本。它仅评估已完成的助手步骤；流式思考增量不会触发干预。它不添加常驻系统提示词、提示词段落、工具注册或跨轮次冷却。
 - 增加独立的静默提醒，用于连续纯思考的已完成助手步骤，通过用户级配置启用，并拥有独立的 JSONL 日志和汇总脚本。
-- 将包和仓库重命名为 `@shawsvan/pi-thingking-loop-guard` / `SHAWNSVAN/pi-thingking-loop-guard`。
+- 将包和仓库重命名为 `@shawn-svan/pi-thingking-loop-guard` / `SHAWNSVAN/pi-thingking-loop-guard`。
 - 保留上游的紧凑转录渲染、评注边框、工具预览与合并以及运行摘要。
 
 仅作为行为参考（并非依赖）：

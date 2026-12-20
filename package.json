@@ -1,5 +1,5 @@
 {
-  "name": "@shawsvan/pi-thingking-loop-guard",
+  "name": "@shawn-svan/pi-thingking-loop-guard",
   "version": "0.12.0",
   "description": "A compact transcript extension for pi: collapsed thinking summaries and one-line tool previews.",
   "type": "module",
@@ -40,6 +40,7 @@
     "scripts",
     "assets",
     "README.md",
+    "README.zh-CN.md",
     "LICENSE"
   ],
   "publishConfig": {
