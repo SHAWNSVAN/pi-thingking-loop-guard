@@ -46,6 +46,8 @@ export function harness({
 	const entries: Array<{ type: string; data: any }> = [];
 	const notifications: Array<{ message: string; level: string }> = [];
 	const sentUserMessages: Array<{ content: any; options: any }> = [];
+	const statuses: Array<{ key: string; text: string | undefined }> = [];
+	let aborts = 0;
 	let nextSendFailure: unknown;
 	let branch: unknown[] = [];
 	const tui = { requestRender() {} } as unknown as TUI;
@@ -54,7 +56,7 @@ export function harness({
 	const ctx = {
 		ui: {
 			theme,
-			setStatus() {},
+			setStatus: (key: string, text: string | undefined) => statuses.push({ key, text }),
 			setWorkingMessage() {},
 			notify: (message: string, level: string) => notifications.push({ message, level }),
 			confirm: async () => false,
@@ -62,6 +64,9 @@ export function harness({
 		cwd,
 		mode: "tui",
 		model,
+		abort: () => {
+			aborts += 1;
+		},
 		isProjectTrusted: () => trusted,
 		sessionManager: { getBranch: () => branch, getSessionId: () => sessionId },
 	} as unknown as ExtensionContext;
@@ -98,6 +103,10 @@ export function harness({
 		entries,
 		notifications,
 		sentUserMessages,
+		statuses,
+		get aborts() {
+			return aborts;
+		},
 		failNextSend: (error: unknown = new Error("send failed")) => {
 			nextSendFailure = error;
 		},

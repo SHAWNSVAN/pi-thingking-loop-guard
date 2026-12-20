@@ -28,7 +28,8 @@
   },
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "summarize:silence": "node scripts/summarize-silence.mjs"
+    "summarize:silence": "node scripts/summarize-silence.mjs",
+    "summarize:loopguard": "node scripts/summarize-loopguard.mjs"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": ">=0.79.7",

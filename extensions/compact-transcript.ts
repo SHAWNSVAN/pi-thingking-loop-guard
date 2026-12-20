@@ -24,6 +24,29 @@ import {
 	type SilenceReminderConfig,
 	type SilenceReminderState,
 } from "./silence-reminder.ts";
+import {
+	beginTopLevelLoopguardTurn,
+	createLoopInterventionRecord,
+	createLoopOutcomeRecord,
+	createLoopguardState,
+	flushQueuedInterventions,
+	LOOPGUARD_LOG_FILENAME,
+	LOOPGUARD_STATUS_KEY,
+	L1_STEER_MESSAGE,
+	L2_REPORT_MESSAGE,
+	markInterventionDelivered,
+	processLoopguardStep,
+	setLoopguardPromptActive,
+	type LoopguardState,
+} from "./loop-intervention.ts";
+import {
+	classifyAssistantStep,
+	DEFAULT_REASONING_SIGNAL_CONFIG,
+	extractThinkingText,
+	loadReasoningSignalConfig,
+	ReasoningStreamMonitor,
+	type ReasoningSignalConfig,
+} from "./reasoning-signals.ts";
 
 // Older versions of this extension wrote a footer status under this key; it is
 // kept only to clear that status once per session for users upgrading in place.
@@ -88,6 +111,9 @@ type RuntimeState = {
 	config: CompactTranscriptConfig;
 	silenceConfig: SilenceReminderConfig;
 	silenceState: SilenceReminderState;
+	reasoningConfig: ReasoningSignalConfig;
+	loopState: LoopguardState;
+	streamMonitor: ReasoningStreamMonitor;
 	toolsById: Map<string, ToolInfo>;
 	currentBurst: ToolInfo[];
 	hiddenToolIds: Set<string>;
@@ -187,6 +213,9 @@ function getState(): RuntimeState {
 		config: { ...DEFAULT_CONFIG },
 		silenceConfig: { ...DEFAULT_SILENCE_CONFIG },
 		silenceState: createSilenceState(),
+		reasoningConfig: { ...DEFAULT_REASONING_SIGNAL_CONFIG },
+		loopState: createLoopguardState(),
+		streamMonitor: new ReasoningStreamMonitor(DEFAULT_REASONING_SIGNAL_CONFIG),
 		toolsById: new Map(),
 		currentBurst: [],
 		hiddenToolIds: new Set(),
@@ -204,6 +233,9 @@ function getState(): RuntimeState {
 	runtimeState.config = normalizeConfig(runtimeState.config);
 	runtimeState.silenceConfig ??= { ...DEFAULT_SILENCE_CONFIG };
 	runtimeState.silenceState ??= createSilenceState();
+	runtimeState.reasoningConfig ??= { ...DEFAULT_REASONING_SIGNAL_CONFIG };
+	runtimeState.loopState ??= createLoopguardState();
+	runtimeState.streamMonitor ??= new ReasoningStreamMonitor(runtimeState.reasoningConfig);
 	runtimeState.thinkingHidden ??= true;
 	return runtimeState;
 }
@@ -1088,6 +1120,59 @@ function silenceSessionId(ctx: ExtensionContext): string {
 	}
 }
 
+function loopguardLogPath(): string {
+	return join(getAgentDir(), LOOPGUARD_LOG_FILENAME);
+}
+
+function appendLoopguardLog(record: unknown, ctx: ExtensionContext): void {
+	try {
+		appendFileSync(loopguardLogPath(), `${JSON.stringify(record)}\n`, "utf8");
+	} catch (error) {
+		ctx.ui.notify(
+			`Compact transcript loop guard: could not write log ${loopguardLogPath()}: ${error instanceof Error ? error.message : String(error)}`,
+			"warning",
+		);
+	}
+}
+
+async function sendLoopguardMessage(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	level: "L1" | "L2",
+	reason: string,
+	model = modelInfoFrom(ctx.model),
+): Promise<void> {
+	const timestamp = new Date().toISOString();
+	appendLoopguardLog(
+		createLoopInterventionRecord({
+			level,
+			reason,
+			sessionId: silenceSessionId(ctx),
+			timestamp,
+			cwd: ctx.cwd,
+			model,
+		}),
+		ctx,
+	);
+	markInterventionDelivered(state.loopState, level);
+	try {
+		const message = level === "L1" ? L1_STEER_MESSAGE : L2_REPORT_MESSAGE;
+		const pending = pi.sendUserMessage(message, { deliverAs: "steer" }) as unknown;
+		if (pending && typeof (pending as PromiseLike<void>).then === "function") await pending;
+	} catch (error) {
+		ctx.ui.notify(
+			`Compact transcript loop guard: failed to send ${level} intervention: ${error instanceof Error ? error.message : String(error)}`,
+			"warning",
+		);
+	}
+}
+
+async function flushLoopguardPromptQueue(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void> {
+	for (const queued of flushQueuedInterventions(state.loopState)) {
+		await sendLoopguardMessage(pi, ctx, queued.level, queued.reason);
+	}
+}
+
 function restoreConfigFromBranch(ctx: ExtensionContext) {
 	let nextConfig = loadConfigFromFiles(ctx);
 	for (const entry of ctx.sessionManager.getBranch()) {
@@ -1272,6 +1357,12 @@ export default function compactTranscript(pi: ExtensionAPI) {
 			ctx.ui.notify(message, "warning"),
 		);
 		state.silenceState = createSilenceState();
+		state.reasoningConfig = loadReasoningSignalConfig(
+			join(getAgentDir(), "compact-transcript.json"),
+			(message) => ctx.ui.notify(message, "warning"),
+		);
+		state.loopState = createLoopguardState();
+		state.streamMonitor = new ReasoningStreamMonitor(state.reasoningConfig);
 		captureTheme(ctx);
 		// Drop all per-tool state and component registries from the previous
 		// session; stale burst counts otherwise corrupt the rebuilt transcript
@@ -1283,6 +1374,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		ctx.ui.setWorkingMessage();
 		// Clear any footer status left behind by pre-0.4 versions of this extension.
 		ctx.ui.setStatus(STATUS_KEY, undefined);
+		ctx.ui.setStatus(LOOPGUARD_STATUS_KEY, undefined);
 
 		if (event.reason === "startup") {
 			checkAndNotifyRecommendedSettings(ctx);
@@ -1292,12 +1384,16 @@ export default function compactTranscript(pi: ExtensionAPI) {
 	pi.on("session_shutdown", async (_event, ctx) => {
 		stopBlinkTimer();
 		ctx.ui.setStatus(STATUS_KEY, undefined);
+		ctx.ui.setStatus(LOOPGUARD_STATUS_KEY, undefined);
 		ctx.ui.setWorkingMessage();
 	});
 
 	pi.on("agent_start", (_event, ctx) => {
 		state.agentActive = true;
 		beginTopLevelTurn(state.silenceState);
+		beginTopLevelLoopguardTurn(state.loopState);
+		state.streamMonitor.reset();
+		ctx.ui.setStatus(LOOPGUARD_STATUS_KEY, undefined);
 		captureTheme(ctx);
 		resetToolRun();
 		state.runStats = newRunStats();
@@ -1313,6 +1409,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 	});
 
 	pi.on("turn_start", (_event, ctx) => {
+		state.streamMonitor.reset();
 		captureTheme(ctx);
 	});
 
@@ -1332,26 +1429,87 @@ export default function compactTranscript(pi: ExtensionAPI) {
 				ctx,
 			);
 		}
-		if (!result.remind) return;
-		appendSilenceLog(
-			createSilenceReminderRecord({
-				sessionId,
-				timestamp,
-				cwd,
-				steps: state.silenceConfig.steps,
-				model,
-			}),
-			ctx,
+		if (result.remind) {
+			appendSilenceLog(
+				createSilenceReminderRecord({
+					sessionId,
+					timestamp,
+					cwd,
+					steps: state.silenceConfig.steps,
+					model,
+				}),
+				ctx,
+			);
+			try {
+				const pending = pi.sendUserMessage(SILENCE_REMINDER_MESSAGE, { deliverAs: "steer" }) as unknown;
+				if (pending && typeof (pending as PromiseLike<void>).then === "function") await pending;
+			} catch (error) {
+				ctx.ui.notify(
+					`Compact transcript silence reminder: failed to send reminder: ${error instanceof Error ? error.message : String(error)}`,
+					"warning",
+				);
+			}
+		}
+
+		const step = classifyAssistantStep({
+			message: event.message,
+			outcome: (event as { outcome?: unknown }).outcome,
+			toolResults: (event as { toolResults?: unknown }).toolResults,
+		});
+		state.streamMonitor.reset();
+		if (!step.accepted) return;
+		const loopResult = processLoopguardStep(
+			state.loopState,
+			{
+				visibleText: step.visibleText,
+				hasToolCall: step.hasToolCall,
+				thinking: step.thinking,
+			},
+			state.reasoningConfig,
 		);
-		try {
-			const pending = pi.sendUserMessage(SILENCE_REMINDER_MESSAGE, { deliverAs: "steer" }) as unknown;
-			if (pending && typeof (pending as PromiseLike<void>).then === "function") await pending;
-		} catch (error) {
-			ctx.ui.notify(
-				`Compact transcript silence reminder: failed to send reminder: ${error instanceof Error ? error.message : String(error)}`,
-				"warning",
+		for (const outcome of loopResult.outcomes ?? []) {
+			appendLoopguardLog(
+				createLoopOutcomeRecord({
+					level: outcome.level,
+					gotProgress: outcome.gotProgress,
+					sessionId,
+					timestamp: new Date().toISOString(),
+					cwd,
+					model,
+				}),
+				ctx,
 			);
 		}
+		const intervention = loopResult.intervention;
+		if (!intervention) return;
+		if (intervention.level === "L3") {
+			appendLoopguardLog(
+				createLoopInterventionRecord({
+					level: "L3",
+					reason: intervention.reason,
+					sessionId,
+					timestamp: new Date().toISOString(),
+					cwd,
+					model,
+				}),
+				ctx,
+			);
+			ctx.ui.setStatus(LOOPGUARD_STATUS_KEY, `Loop guard L3 abort: ${intervention.reason}`);
+			ctx.abort();
+			return;
+		}
+		if (!intervention.queued) {
+			await sendLoopguardMessage(pi, ctx, intervention.level, intervention.reason, model);
+		}
+	});
+
+	pi.on("ui_prompt_start", () => {
+		setLoopguardPromptActive(state.loopState, true);
+	});
+
+	pi.on("ui_prompt_end", async (_event, ctx) => {
+		setLoopguardPromptActive(state.loopState, false);
+		await flushLoopguardPromptQueue(pi, ctx);
 	});
 
 	pi.on("message_update", (event, ctx) => {
@@ -1359,6 +1517,15 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		const type = event.assistantMessageEvent?.type;
 		if (typeof type === "string" && type.startsWith("thinking_")) {
 			updateCurrentThoughtFromMessage(event.message);
+			const snapshot = extractThinkingText(event.message);
+			const delta =
+				typeof event.assistantMessageEvent?.delta === "string"
+					? event.assistantMessageEvent.delta
+					: typeof event.assistantMessageEvent?.content === "string"
+						? event.assistantMessageEvent.content
+						: "";
+			if (snapshot) state.streamMonitor.sync(snapshot);
+			else if (delta) state.streamMonitor.push(delta);
 		}
 		if (textSignalHasVisibleContent(event.assistantMessageEvent)) {
 			const messageHasToolCall = Array.isArray(event.message?.content) && event.message.content.some((content: any) => content.type === "toolCall");
