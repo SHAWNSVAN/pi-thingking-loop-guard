@@ -1,25 +1,22 @@
 # pi-thingking-loop-guard
 
-A compact transcript extension for [pi](https://pi.dev). 
+[简体中文](README.zh-CN.md)
 
-## With the extension
+A compact transcript extension for [pi](https://pi.dev) with a conservative
+thinking-loop guard and an independent silence reminder. This fork is based on
+[avhagedorn/pi-compact-transcript](https://github.com/avhagedorn/pi-compact-transcript).
 
-<img width="2131" height="552" alt="With the extension" src="assets/with-extension.png" />
-
-## Without the extension
-
-<img width="2135" height="1275" alt="image" src="https://github.com/user-attachments/assets/b6fe8d3b-9170-435c-b353-98a6aa84fe7b" />
-
-What it does:
+## Features
 
 - Highlights agent commentary with an accent-colored left rail and a blank line before the tools below it, preserving Markdown formatting. Final answers stay unframed.
-- Collapses every tool call/result into a dimmed one-line preview with a status diamond: blinking gray `◆` while running, green on success, red on failure. Failed previews retain higher-contrast text. Durations show at a second or longer.
+- Collapses every tool call/result into a dimmed one-line preview with a status diamond: blinking gray `◆`/`◇` while running, green on success, red on failure. Failed previews retain higher-contrast text. Durations show at a second or longer.
 - Consecutive uses of the same tool coalesce into a single row, e.g. `◆ 4× read src/foo.ts {12 lines · 8s}`. Edit and write previews show git-style counts such as `{+3/-1}` and `{+42/-0}` with additions in green and deletions in red; no diff content is rendered. Failed tools always get their own visible row.
-- Each agent run ends with a one-line summary, e.g. `Read 6 files, edited 2, ran 3 commands, 1 failed · 42s`.
-- Suppresses `Thinking...` markers when thinking is hidden.
+- Multi-tool agent runs end with a one-line summary, e.g. `Read 6 files, edited 2, ran 3 commands, 1 failed · 42s`. Single-tool runs do not get a summary.
+- When `hideThinkingBlock` is enabled, thinking blocks are suppressed and the first non-empty line of the latest thinking is shown as a compact `↳ ...` ticker below the latest visible tool row. With thinking visible, Pi renders it normally.
 - Works with custom/external tools from other extensions; unknown tools preview their most meaningful string argument (command, code, query, path, url, ...) instead of raw JSON.
-- Expanded tool output still uses pi's original renderer, so pi's normal tool expansion works when details matter.
-- Detects stalled thinking loops with a conservative signal layer and applies three intervention levels (steer, progress report, abort) without adding a resident system prompt.
+- Expanded tool output still uses Pi's original renderer, so normal tool expansion works when details matter.
+- Detects stalled thinking loops with a conservative signal layer and applies three intervention levels (steer, progress report, abort) without adding a resident system prompt or tool registration.
+- Sends a silence reminder after consecutive thinking-only completed assistant steps, independently of the compact rendering and loop-guard counters.
 
 ## Install
 
@@ -39,15 +36,26 @@ Or try it for one run:
 pi -e git:github.com/SHAWNSVAN/pi-thingking-loop-guard
 ```
 
-Reload or restart pi after installing:
+Reload or restart Pi after installing:
 
 ```text
 /reload
 ```
 
-## Recommended settings
+## Requirements
 
-Works best with hidden thinking and no output padding — set in `~/.pi/agent/settings.json` or via `/settings`:
+- Pi coding agent with `@earendil-works/pi-coding-agent >=0.79.7` and `@earendil-works/pi-tui`.
+- `hideThinkingBlock: true` and `outputPad: 0` are recommended for the most compact display, but are not required.
+- Node.js 22 or newer for development and tests.
+- Compact rendering uses Pi's public exported TUI components where available. Burst compaction and thinking suppression rely on Pi's current TUI internals; if a future Pi release changes those, the affected rows fall back to Pi's normal rendering.
+
+## Usage
+
+### Compact transcript
+
+![Compact transcript with the extension](assets/with-extension.png)
+
+Recommended Pi settings (`~/.pi/agent/settings.json` or `/settings`):
 
 ```json
 {
@@ -56,13 +64,61 @@ Works best with hidden thinking and no output padding — set in `~/.pi/agent/se
 }
 ```
 
-Thinking suppression only applies when `hideThinkingBlock` is on; with it off, pi renders thinking traces normally. Commentary styling works with either setting. A message is identified as commentary once it contains a tool call, so streaming text stays unframed until that tool call arrives.
+Thinking suppression only applies when `hideThinkingBlock` is on; with it off, Pi renders thinking traces normally. Commentary styling works with either setting. A message is identified as commentary once it contains a tool call, so streaming text stays unframed until that tool call arrives.
 
-## Default configuration
+### Commands
 
-The default can be overridden without editing the extension source:
+```text
+/compact-transcript          # toggle on/off
+/compact-transcript on|off   # set explicitly
+/compact-transcript status   # show current state
+```
 
-- User-wide: `~/.pi/agent/compact-transcript.json`
+Toggling re-renders the visible transcript immediately — no reload needed. Write stats are always shown for completed writes. Pre-0.5 mode names (`balanced`, `aggressive`, `debug`, `disabled`) are accepted as legacy aliases for `on`/`off`.
+
+### Silence reminder
+
+After 8 consecutive completed assistant steps that contain thinking but no visible text, the extension sends one steer message asking for progress, blockers, and next step (`请汇报当前进展、卡点、下一步。`). The reminder adds no system prompt, prompt section, or tool registration. It applies to every session and model, including executor sessions.
+
+A visible-text assistant step resets the silent-step streak. At most one reminder is sent per top-level user turn; the injected steer message does not count as a new top-level turn or restore the allowance. The next top-level user prompt restores the allowance for that turn. A missing outcome is never fabricated: if no assistant step completes after a reminder, the summary reports it as a missing outcome.
+
+Reminder events and the next completed assistant step's outcome are appended as JSONL. Reminder records contain `kind: "reminder"`, `sessionId`, `timestamp`, `cwd`, `steps`, and `model` when available; outcome records contain `kind: "outcome"`, `sessionId`, `timestamp`, `cwd`, `gotText`, and `model` when available. Log write failures warn and do not stop the reminder or session.
+
+### Loop guard and interventions
+
+The loop guard evaluates only completed assistant steps, independently of compact rendering and the silence reminder counters. Streaming thinking deltas do not trigger interventions before the step completes. Soft stalls accumulate from either:
+
+- a reasoning-only step: at least `minReasoningChars` thinking characters with no visible text and no tool call;
+- a material restatement: at least `similarityThreshold` (80%) of the current step's qualifying sentence units appear in the previous step. Containment is used, not Jaccard.
+
+Short thinking-only bursts neither count nor clear the soft counter. Visible text or a tool call clears the soft counter, and visible text also clears the per-step restatement baseline.
+
+Hard signals are high-confidence and bypass soft-stall accumulation:
+
+- reasoning novelty: split thinking on sentence terminators or newlines, drop units shorter than `minReasoningSentenceChars`, and require at least `minReasoningSentences` units with `distinct / total < minReasoningNoveltyRatio`;
+- tail cycle: an exact repeating character period at most `maxRepeatedReasoningCycleChars` characters long, spanning at least `minRepeatedReasoningCycleChars` characters, with at least two distinct characters in the period.
+
+Visible progress dominates hard signals for the same completed step: if a completed assistant step has visible text or a tool call, hard-signal-shaped thinking is suppressed for that step. It triggers no L1/L2/L3 intervention, writes no loopguard status row or intervention log record, and clears the soft-stall counter.
+
+Intervention levels per top-level user turn:
+
+1. **L1 steer** after `maxThinkingSteps` soft stalls: `别再推导了。直接动手，或说清缺什么信息。` Resets the soft counter. Maximum two L1 interventions per turn.
+2. **L2 progress report** after two L1 interventions followed by `maxThinkingSteps` more soft stalls, or on a confirmed hard signal: `停。先报：进展、卡点、下一步。报完再继续。` Maximum one L2 intervention per turn.
+3. **L3 abort** after `maxThinkingSteps` soft stalls following L2, or a confirmed hard signal following L2. The reason is written to a visible status row (`compact-transcript-loopguard`) and the current operation is aborted through `ctx.abort()` without automatic retry.
+
+While Pi reports an extension-owned blocking UI prompt through `ui_prompt_start`/`ui_prompt_end`, L1/L2 messages are queued and flushed when the prompt ends. The plugin does not infer arbitrary `ask_user_question` internals. Every session, including executor sessions, is covered.
+
+Interventions and next-step outcomes are appended as JSONL. Intervention records have `kind: "intervention"`, `level` (`L1`/`L2`/`L3`), `reason`, `sessionId`, `timestamp`, `cwd`, and optional `model`; outcome records have `kind: "outcome"`, `level` (`L1`/`L2`), `gotProgress` (visible text or tool call in the next completed assistant step), `sessionId`, `timestamp`, `cwd`, and optional `model`. Logging adds no resident prompt cost.
+
+The loop guard adds no system prompt, prompt section, tool registration, or cross-turn cooldown.
+
+## Configuration
+
+### Default configuration
+
+The default compact transcript configuration can be overridden without editing the extension source:
+
+- User-wide: `~/.pi/agent/compact-transcript.json` (or `$PI_CODING_AGENT_DIR/compact-transcript.json`)
 - Trusted project: `<project>/.pi/compact-transcript.json`
 
 Example:
@@ -77,16 +133,15 @@ Example:
 
 | Option | Values | Default | Description |
 | --- | --- | --- | --- |
+| `enabled` | `true`, `false` | `true` | Enables compact rendering and run summaries. |
 | `summaryStyle` | `"plain"`, `"quote"`, `"off"` | `"plain"` | Renders activity summaries as muted text or Markdown blockquotes, or hides them. |
 | `highlightToolActions` | `true`, `false` | `false` | Bolds tool names and shell commands for easier scanning. |
 
 Configuration is resolved in this order (highest priority first): current-session `/compact-transcript on|off`, trusted project configuration, user-wide configuration, then the built-in defaults (`enabled: true`, `summaryStyle: "plain"`, `highlightToolActions: false`). Project configuration is ignored unless Pi reports the project as trusted. Missing files, invalid JSON, and unsupported values are ignored and the next fallback is used. Session toggles remain stored in the existing session entries, and legacy mode values remain supported.
 
-## Silence reminder
+### Silence reminder configuration
 
-After 8 consecutive completed assistant steps that contain thinking but no visible text, the extension sends one steer message asking for progress, blockers, and next step (`请汇报当前进展、卡点、下一步。`). The reminder adds no system prompt, prompt section, or tool registration. It applies to every session and model, including executor sessions.
-
-Configure it only in the user-wide file `~/.pi/agent/compact-transcript.json` (or `$PI_CODING_AGENT_DIR/compact-transcript.json`):
+Configure the silence reminder only in the user-wide file `~/.pi/agent/compact-transcript.json` (or `$PI_CODING_AGENT_DIR/compact-transcript.json`):
 
 ```json
 {
@@ -104,44 +159,7 @@ Configure it only in the user-wide file `~/.pi/agent/compact-transcript.json` (o
 
 Project `.pi/compact-transcript.json` files never change reminder behavior, even when trusted. Missing or malformed user config falls back to the defaults; invalid reminder values emit a warning and use the default for that field.
 
-A visible-text assistant step resets the silent-step streak. At most one reminder is sent per top-level user turn; the injected steer message does not count as a new top-level turn or restore the allowance. The next top-level user prompt restores the allowance for that turn. A missing outcome is never fabricated: if no assistant step completes after a reminder, the summary reports it as a missing outcome.
-
-Reminder events and the next completed assistant step's outcome are appended as JSONL to `$PI_CODING_AGENT_DIR/compact-transcript-silence.jsonl` (default `~/.pi/agent/compact-transcript-silence.jsonl`). Reminder records contain `kind: "reminder"`, `sessionId`, `timestamp`, `cwd`, `steps`, and `model` when available; outcome records contain `kind: "outcome"`, `sessionId`, `timestamp`, `cwd`, `gotText`, and `model` when available. Log write failures warn and do not stop the reminder or session.
-
-Summarize the log with:
-
-```bash
-node scripts/summarize-silence.mjs [path-to-log]
-# or: npm run summarize:silence -- [path-to-log]
-```
-
-The script defaults to the log path above and reports reminder count, outcomes, `gotText=true`/`gotText=false` counts, and missing outcomes.
-
-## Loop guard and interventions
-
-The loop guard watches completed assistant steps and streaming thinking independently of the compact rendering and silence reminder counters. Soft stalls accumulate from either:
-
-- a reasoning-only step: at least `minReasoningChars` thinking characters with no visible text and no tool call;
-- a material restatement: at least `similarityThreshold` (80%) of the current step's qualifying sentence units appear in the previous step. Containment is used, not Jaccard.
-
-Short thinking-only bursts neither count nor clear the soft counter. Visible text or a tool call clears the soft counter, and visible text also clears the per-step restatement baseline.
-
-Hard signals are high-confidence and bypass soft-stall accumulation:
-
-- reasoning novelty: split thinking on sentence terminators or newlines, drop units shorter than `minReasoningSentenceChars`, and require at least `minReasoningSentences` units with `distinct / total < minReasoningNoveltyRatio`;
-- tail cycle: an exact repeating character period at most `maxRepeatedReasoningCycleChars` characters long, spanning at least `minRepeatedReasoningCycleChars` characters, with at least two distinct characters in the period.
-
-Stream updates only collect a provisional hard-signal candidate; confirmation and intervention happen when the assistant step completes, so a repetitive early prefix that recovers does not abort useful thinking.
-
-Visible progress dominates hard signals for the same completed step: if a completed assistant step has visible text or a tool call, hard-signal-shaped thinking is suppressed for that step. It triggers no L1/L2/L3 intervention, writes no loopguard status row or intervention log record, and clears the soft-stall counter.
-
-Intervention levels per top-level user turn:
-
-1. **L1 steer** after `maxThinkingSteps` soft stalls: `别再推导了。直接动手，或说清缺什么信息。` Resets the soft counter. Maximum two L1 interventions per turn.
-2. **L2 progress report** after two L1 interventions followed by `maxThinkingSteps` more soft stalls, or on a confirmed hard signal: `停。先报：进展、卡点、下一步。报完再继续。` Maximum one L2 intervention per turn.
-3. **L3 abort** after `maxThinkingSteps` soft stalls following L2, or a confirmed hard signal following L2. The reason is written to a visible status row (`compact-transcript-loopguard`) and the current operation is aborted through `ctx.abort()` without automatic retry.
-
-While Pi reports an extension-owned blocking UI prompt through `ui_prompt_start`/`ui_prompt_end`, L1/L2 messages are queued and flushed when the prompt ends. The plugin does not infer arbitrary `ask_user_question` internals. Every session, including executor sessions, is covered.
+### Loop guard configuration
 
 Configure the loop guard in the user-wide `$PI_CODING_AGENT_DIR/compact-transcript.json` (default `~/.pi/agent/compact-transcript.json`):
 
@@ -162,9 +180,23 @@ Configure the loop guard in the user-wide `$PI_CODING_AGENT_DIR/compact-transcri
 
 All fields are optional. Invalid values warn and fall back to the default for that field. Project `.pi/compact-transcript.json` files do not change loop-guard behavior.
 
-Interventions and next-step outcomes are appended as JSONL to `$PI_CODING_AGENT_DIR/compact-transcript-loopguard.jsonl`. Intervention records have `kind: "intervention"`, `level` (`L1`/`L2`/`L3`), `reason`, `sessionId`, `timestamp`, `cwd`, and optional `model`; outcome records have `kind: "outcome"`, `level` (`L1`/`L2`), `gotProgress` (visible text or tool call in the next completed assistant step), `sessionId`, `timestamp`, `cwd`, and optional `model`. Logging adds no resident prompt cost.
+### Logs and summaries
 
-Summarize the log with overall and weekly counts:
+Logs are appended under `$PI_CODING_AGENT_DIR` (default `~/.pi/agent`):
+
+- `compact-transcript-silence.jsonl` — reminder and outcome records.
+- `compact-transcript-loopguard.jsonl` — intervention and outcome records.
+
+Summarize the silence log:
+
+```bash
+node scripts/summarize-silence.mjs [path-to-log]
+# or: npm run summarize:silence -- [path-to-log]
+```
+
+The script defaults to the silence log path and reports reminder count, outcomes, `gotText=true`/`gotText=false` counts, and missing outcomes.
+
+Summarize the loop-guard log with overall and weekly counts:
 
 ```bash
 node scripts/summarize-loopguard.mjs [path-to-log]
@@ -173,23 +205,31 @@ node scripts/summarize-loopguard.mjs [path-to-log]
 
 The script reports L1/L2/L3 intervention counts, progress after L1 and L2 (`gotProgress=true`/`false`), missing outcomes, and a per-ISO-week breakdown.
 
-## Commands
+## Upstream and fork changes
 
-```text
-/compact-transcript          # toggle on/off
-/compact-transcript on|off   # set explicitly
-/compact-transcript status   # show current state
-```
+This repository is a personal fork of
+[avhagedorn/pi-compact-transcript](https://github.com/avhagedorn/pi-compact-transcript),
+renamed to `pi-thingking-loop-guard` (`@shawsvan/pi-thingking-loop-guard`).
+It has no affiliation with upstream and makes no support commitment.
 
-Toggling re-renders the visible transcript immediately — no reload needed. Write stats are always shown for completed writes. Pre-0.5 mode names (`balanced`, `aggressive`, `debug`, `disabled`) are accepted as legacy aliases for `on`/`off`.
+Changes in this fork:
 
-## Notes
+- Added a conservative thinking-loop guard with soft-stall and hard-signal detection, L1/L2/L3 interventions, JSONL logging, and a log summarizer. It evaluates completed assistant steps only; streaming thinking deltas do not trigger interventions. It adds no resident system prompt, prompt section, tool registration, or cross-turn cooldown.
+- Added an independent silence reminder for consecutive thinking-only completed assistant steps, configured in the user-wide config with its own JSONL log and summarizer.
+- Renamed the package and repository to `@shawsvan/pi-thingking-loop-guard` / `SHAWNSVAN/pi-thingking-loop-guard`.
+- Retained the compact transcript rendering, commentary framing, tool previews and bursts, and run summaries from upstream.
 
-This extension changes display and adds the optional silence reminder plus the loop guard interventions — tool execution is still handled by pi and any other extensions that registered or override tools. The loop guard adds no system prompt, prompt section, tool registration, or cross-turn cooldown.
+Behavior reference only (not a dependency):
+[argszero/cordis-plugin-thinking-loop-guard](https://github.com/argszero/cordis-plugin-thinking-loop-guard).
 
-Compact rendering uses pi's public exported TUI components where available. Burst compaction and thinking suppression rely on pi's current TUI internals; if a future pi release changes those, the affected rows fall back to pi's normal rendering.
+## Development
 
-## Acknowledgments
+- `extensions/compact-transcript.ts` is the Pi extension entry point (`package.json` `pi.extensions`).
+- `extensions/loop-intervention.ts`, `extensions/reasoning-signals.ts`, and `extensions/silence-reminder.ts` contain the loop guard and reminder logic.
+- `scripts/summarize-loopguard.mjs` and `scripts/summarize-silence.mjs` summarize their JSONL logs.
+- Install the peer dependencies before running tests: `npm install --no-save --no-audit --no-fund @earendil-works/pi-coding-agent @earendil-works/pi-tui`.
+- Run `npm test` (equivalent to `node --experimental-strip-types --test tests/*.test.ts`). CI uses Node.js 22.
 
-- [argszero/cordis-plugin-thinking-loop-guard](https://github.com/argszero/cordis-plugin-thinking-loop-guard) — behavior reference only; not a dependency.
-- [avhagedorn/pi-compact-transcript](https://github.com/avhagedorn/pi-compact-transcript) — upstream project this fork is based on.
+## License
+
+MIT. Copyright (c) 2026 Alan Hagedorn; see [LICENSE](LICENSE).
