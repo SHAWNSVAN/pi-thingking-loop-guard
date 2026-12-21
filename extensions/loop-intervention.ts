@@ -8,7 +8,7 @@ import {
 export type InterventionLevel = "L1" | "L2" | "L3";
 
 export const L1_STEER_MESSAGE = "别再推导了。直接动手，或说清缺什么信息。";
-export const L2_REPORT_MESSAGE = "停。先报：进展、卡点、下一步。报完再继续。";
+export const L2_REPORT_MESSAGE = "请简要汇报进展、卡点、下一步，随后立即继续执行；任务完成或受阻时直接返回任务要求的最终状态，无需等待确认。";
 export const LOOPGUARD_STATUS_KEY = "compact-transcript-loopguard";
 export const LOOPGUARD_LOG_FILENAME = "compact-transcript-loopguard.jsonl";
 

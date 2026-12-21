@@ -12,7 +12,7 @@ export const DEFAULT_SILENCE_CONFIG: SilenceReminderConfig = {
 
 export const SILENCE_CONFIG_FIELD = "silenceReminder";
 export const SILENCE_LOG_FILENAME = "compact-transcript-silence.jsonl";
-export const SILENCE_REMINDER_MESSAGE = "请汇报当前进展、卡点、下一步。";
+export const SILENCE_REMINDER_MESSAGE = "请简要汇报进展、卡点、下一步，随后立即继续执行；任务完成或受阻时直接返回任务要求的最终状态，无需等待确认。";
 
 export type SilenceWarning = (message: string) => void;
 
@@ -96,10 +96,11 @@ export function markSilenceReminderDelivered(state: SilenceReminderState): void 
 export type SilenceStepInput = {
 	message?: unknown;
 	outcome?: unknown;
+	toolResults?: unknown;
 };
 
 export type SilenceStepResult = {
-	kind: "ignored" | "text" | "silent" | "neutral";
+	kind: "ignored" | "text" | "progress" | "silent" | "neutral";
 	outcome?: { gotText: boolean };
 	remind: boolean;
 };
@@ -107,11 +108,12 @@ export type SilenceStepResult = {
 type StepClassification = {
 	accepted: boolean;
 	visibleText: boolean;
+	hasToolCall: boolean;
 	thinking: boolean;
 };
 
 function classifyAssistantStep(input: SilenceStepInput): StepClassification {
-	const ignored = { accepted: false, visibleText: false, thinking: false };
+	const ignored = { accepted: false, visibleText: false, hasToolCall: false, thinking: false };
 	if (input.outcome !== undefined && input.outcome !== "completed") return ignored;
 	const message = input.message;
 	if (!message || typeof message !== "object") return ignored;
@@ -120,6 +122,7 @@ function classifyAssistantStep(input: SilenceStepInput): StepClassification {
 	if (record.stopReason === "aborted" || record.stopReason === "error") return ignored;
 
 	let visibleText = false;
+	let hasToolCall = Array.isArray(input.toolResults) && input.toolResults.length > 0;
 	let thinking = false;
 	const content = record.content;
 	if (typeof content === "string") {
@@ -131,12 +134,15 @@ function classifyAssistantStep(input: SilenceStepInput): StepClassification {
 			if (block.type === "text" && typeof block.text === "string" && block.text.trim().length > 0) {
 				visibleText = true;
 			}
+			if (block.type === "toolCall") {
+				hasToolCall = true;
+			}
 			if (block.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim().length > 0) {
 				thinking = true;
 			}
 		}
 	}
-	return { accepted: true, visibleText, thinking };
+	return { accepted: true, visibleText, hasToolCall, thinking };
 }
 
 export function advanceSilenceState(
@@ -154,9 +160,9 @@ export function advanceSilenceState(
 		state.pendingOutcome = false;
 	}
 
-	if (step.visibleText) {
+	if (step.visibleText || step.hasToolCall) {
 		state.streak = 0;
-		return { kind: "text", outcome, remind: false };
+		return { kind: step.visibleText ? "text" : "progress", outcome, remind: false };
 	}
 	if (!step.thinking) {
 		return { kind: "neutral", outcome, remind: false };

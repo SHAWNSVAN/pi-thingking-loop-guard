@@ -75,17 +75,21 @@ async function emitStep(h: ReturnType<typeof harness>, content: unknown, extra: 
 	return h.emit("turn_end", {
 		type: "turn_end",
 		outcome: "completed",
+		...extra,
 		message: {
 			role: "assistant",
 			content,
 			provider: "test-provider",
 			model: "test-model",
-			...extra,
 		},
 	});
 }
 
-test("pure state machine counts thinking-only steps and resets on text", () => {
+test("pure state machine counts thinking-only steps, resets on text and tool progress, and handles toolResults", () => {
+	assert.ok(!SILENCE_REMINDER_MESSAGE.startsWith("停"));
+	assert.match(SILENCE_REMINDER_MESSAGE, /继续执行/);
+	assert.match(SILENCE_REMINDER_MESSAGE, /最终状态/);
+	assert.match(SILENCE_REMINDER_MESSAGE, /无需等待确认/);
 	const state = createSilenceState();
 	const config = { enabled: true, steps: 3 };
 	assert.equal(advanceSilenceState(state, { outcome: "completed", message: { role: "assistant", content: thinking() } }, config).kind, "silent");
@@ -94,23 +98,54 @@ test("pure state machine counts thinking-only steps and resets on text", () => {
 	assert.equal(state.streak, 0);
 	assert.equal(advanceSilenceState(state, { outcome: "aborted", message: { role: "assistant", content: thinking() } }, config).kind, "ignored");
 	assert.equal(advanceSilenceState(state, { outcome: "completed", message: { role: "user", content: thinking() } }, config).kind, "ignored");
+
 	assert.equal(
-		advanceSilenceState(
-			state,
-			{ outcome: "completed", message: { role: "assistant", content: thinking() } },
-			config,
-		).kind,
+		advanceSilenceState(state, { outcome: "completed", message: { role: "assistant", content: thinking() } }, config).kind,
 		"silent",
 	);
 	assert.equal(state.streak, 1);
-	const result = advanceSilenceState(
+	let result = advanceSilenceState(
 		state,
-		{ outcome: "completed", message: { role: "assistant", content: [...thinking(), { type: "toolCall", id: "1", name: "read", arguments: {} }] } },
+		{
+			outcome: "completed",
+			message: { role: "assistant", content: [...thinking(), { type: "toolCall", id: "1", name: "read", arguments: {} }] },
+		},
 		config,
 	);
-	assert.equal(result.kind, "silent");
-	assert.equal(state.streak, 2);
+	assert.equal(result.kind, "progress");
+	assert.equal(state.streak, 0);
 	assert.equal(result.remind, false);
+
+	assert.equal(
+		advanceSilenceState(state, { outcome: "completed", message: { role: "assistant", content: thinking() } }, config).kind,
+		"silent",
+	);
+	assert.equal(state.streak, 1);
+	result = advanceSilenceState(
+		state,
+		{
+			outcome: "completed",
+			message: { role: "assistant", content: thinking() },
+			toolResults: [{ toolCallId: "1", content: "done" }],
+		},
+		config,
+	);
+	assert.equal(result.kind, "progress");
+	assert.equal(state.streak, 0);
+	assert.equal(result.remind, false);
+
+	assert.equal(
+		advanceSilenceState(state, { outcome: "completed", message: { role: "assistant", content: thinking() } }, config).remind,
+		false,
+	);
+	assert.equal(
+		advanceSilenceState(state, { outcome: "completed", message: { role: "assistant", content: thinking() } }, config).remind,
+		false,
+	);
+	result = advanceSilenceState(state, { outcome: "completed", message: { role: "assistant", content: thinking() } }, config);
+	assert.equal(result.kind, "silent");
+	assert.equal(result.remind, true);
+	assert.equal(state.streak, 0);
 });
 
 test("defaults trigger at eight silent steps, steer once, and log reminder plus outcome", async () => {
@@ -121,7 +156,7 @@ test("defaults trigger at eight silent steps, steer once, and log reminder plus 
 		assert.equal(h.sentUserMessages.length, 0, "no reminder before the threshold");
 		assert.equal(readLog().length, 0);
 
-		await emitStep(h, [...thinking(), { type: "toolCall", id: "call-1", name: "read", arguments: {} }]);
+		await emitStep(h, thinking());
 		assert.equal(h.sentUserMessages.length, 1);
 		assert.deepEqual(h.sentUserMessages[0], {
 			content: SILENCE_REMINDER_MESSAGE,
@@ -146,6 +181,32 @@ test("defaults trigger at eight silent steps, steer once, and log reminder plus 
 		assert.equal(records[1].cwd, process.cwd());
 		assert.equal(records[1].gotText, false);
 		assert.deepEqual(records[1].model, { provider: "test-provider", id: "test-model" });
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
+test("thinking with tool calls or toolResults is progress and resets the silence streak", async () => {
+	const h = await start({ silenceReminder: { enabled: true, steps: 2 } });
+	try {
+		await h.emit("agent_start");
+		const toolCallStep = [...thinking(), { type: "toolCall", id: "call-1", name: "read", arguments: {} }];
+		await emitStep(h, toolCallStep);
+		await emitStep(h, toolCallStep);
+		assert.equal(h.sentUserMessages.length, 0, "tool-call steps never trigger the reminder");
+
+		await emitStep(h, thinking());
+		assert.equal(h.sentUserMessages.length, 0);
+		await emitStep(h, toolCallStep);
+		await emitStep(h, thinking());
+		await emitStep(h, thinking(), { toolResults: [{ toolCallId: "call-1", content: "done" }] });
+		assert.equal(h.sentUserMessages.length, 0, "tool calls and toolResults reset the streak");
+
+		await emitStep(h, thinking());
+		assert.equal(h.sentUserMessages.length, 0);
+		await emitStep(h, thinking());
+		assert.equal(h.sentUserMessages.length, 1, "thinking-only steps still trigger at the threshold");
+		assert.equal(h.sentUserMessages[0].content, SILENCE_REMINDER_MESSAGE);
 	} finally {
 		await h.emit("session_shutdown");
 	}

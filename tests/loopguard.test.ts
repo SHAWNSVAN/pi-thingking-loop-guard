@@ -107,6 +107,13 @@ async function emitStep(h: ReturnType<typeof harness>, content: unknown, extra: 
 const thinkingContent = (text: string) => [{ type: "thinking", thinking: text }];
 const visibleContent = (text: string) => [{ type: "text", text }];
 
+test("intervention messages ask for a brief report then continued work or a terminal state", () => {
+	for (const message of [L1_STEER_MESSAGE, L2_REPORT_MESSAGE]) assert.ok(!message.startsWith("停"));
+	assert.match(L2_REPORT_MESSAGE, /继续执行/);
+	assert.match(L2_REPORT_MESSAGE, /最终状态/);
+	assert.match(L2_REPORT_MESSAGE, /无需等待确认/);
+});
+
 test("pure state machine escalates L1 to L2 to L3 and enforces per-turn caps", () => {
 	const state = createLoopguardState();
 	let counter = 0;
@@ -409,15 +416,16 @@ test("silence reminder and loop guard counters remain independent", async () => 
 	const h = await start({ silenceReminder: { enabled: true, steps: 2 } });
 	try {
 		await h.emit("agent_start");
-		const silentToolStep = [...thinkingContent("Short thought."), { type: "toolCall", id: "c1", name: "read", arguments: {} }];
-		await emitStep(h, silentToolStep);
-		await emitStep(h, silentToolStep);
+		const toolStep = [...thinkingContent("Short thought."), { type: "toolCall", id: "c1", name: "read", arguments: {} }];
+		await emitStep(h, toolStep);
+		await emitStep(h, toolStep);
+		assert.equal(h.sentUserMessages.length, 0, "thinking plus tool calls are progress for the silence reminder");
+		assert.equal(readLog().filter((record) => record.kind === "intervention").length, 0);
+
+		await emitStep(h, thinkingContent("Short thought."));
+		await emitStep(h, thinkingContent("Short thought."));
 		assert.equal(h.sentUserMessages.length, 1);
-		assert.equal(
-			h.sentUserMessages[0].content,
-			"请汇报当前进展、卡点、下一步。",
-			"the silence reminder still counts thinking+tool steps",
-		);
+		assert.equal(h.sentUserMessages[0].content, SILENCE_REMINDER_MESSAGE);
 		assert.equal(readLog().filter((record) => record.kind === "intervention").length, 0);
 
 		for (let i = 0; i < 3; i++) await emitStep(h, thinkingContent(longReasoning(`Independent ${i}`)));

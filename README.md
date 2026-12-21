@@ -16,7 +16,7 @@ thinking-loop guard and an independent silence reminder. This fork is based on
 - Works with custom/external tools from other extensions; unknown tools preview their most meaningful string argument (command, code, query, path, url, ...) instead of raw JSON.
 - Expanded tool output still uses Pi's original renderer, so normal tool expansion works when details matter.
 - Detects stalled thinking loops with a conservative signal layer and applies three intervention levels (steer, progress report, abort) without adding a resident system prompt or tool registration.
-- Sends a silence reminder after consecutive thinking-only completed assistant steps, independently of the compact rendering and loop-guard counters.
+- Sends a silence reminder after consecutive completed assistant steps that contain thinking but no visible text and no tool call, independently of the compact rendering and loop-guard counters.
 
 ## Install
 
@@ -78,9 +78,9 @@ Toggling re-renders the visible transcript immediately — no reload needed. Wri
 
 ### Silence reminder
 
-After 8 consecutive completed assistant steps that contain thinking but no visible text, the extension sends one steer message asking for progress, blockers, and next step (`请汇报当前进展、卡点、下一步。`). The reminder adds no system prompt, prompt section, or tool registration. It applies to every session and model, including executor sessions.
+After 8 consecutive completed assistant steps that contain thinking but no visible text and no tool call, the extension sends one steer message asking for a concise progress/blockers/next-step report followed immediately by continued work, or by returning the task contract's terminal state when complete or blocked, without waiting for confirmation (`请简要汇报进展、卡点、下一步，随后立即继续执行；任务完成或受阻时直接返回任务要求的最终状态，无需等待确认。`). The reminder adds no system prompt, prompt section, or tool registration. It applies to every session and model, including executor sessions.
 
-A visible-text assistant step resets the silent-step streak. At most one reminder is sent per top-level user turn; the injected steer message does not count as a new top-level turn or restore the allowance. Only a true top-level run boundary (`before_agent_start`) restores the per-turn reminder and loop-guard allowances; low-level `agent_start` events from retries, compaction recovery, queued continuations, and `agent.continue()` do not. A missing outcome is never fabricated: if no assistant step completes after a reminder, the summary reports it as a missing outcome.
+A visible-text or tool-call assistant step resets the silent-step streak. A tool call includes a `toolCall` content block or non-empty `toolResults`. A step with thinking and neither visible text nor a tool call still accumulates toward the threshold. At most one reminder is sent per top-level user turn; the injected steer message does not count as a new top-level turn or restore the allowance. Only a true top-level run boundary (`before_agent_start`) restores the per-turn reminder and loop-guard allowances; low-level `agent_start` events from retries, compaction recovery, queued continuations, and `agent.continue()` do not. A missing outcome is never fabricated: if no assistant step completes after a reminder, the summary reports it as a missing outcome.
 
 Loopguard is evaluated before the silence reminder for the same completed step. If loopguard intervenes (including a queued L1/L2 or an L3 abort), the silence reminder is suppressed for that step; a newly due reminder is deferred until a later step without a loopguard intervention. An already pending silence outcome is still recorded.
 
@@ -93,7 +93,7 @@ The loop guard evaluates only completed assistant steps, independently of compac
 - a reasoning-only step: at least `minReasoningChars` thinking characters with no visible text and no tool call;
 - a material restatement: at least `similarityThreshold` (80%) of the current step's qualifying sentence units appear in the previous step. Containment is used, not Jaccard.
 
-Short thinking-only bursts neither count nor clear the soft counter. Visible text or a tool call clears the soft counter, and visible text also clears the per-step restatement baseline.
+Short thinking-only bursts neither count nor clear the soft counter. Visible text or a tool call (a `toolCall` content block or non-empty `toolResults`) clears the soft counter, and visible text also clears the per-step restatement baseline.
 
 Hard signals are high-confidence and bypass soft-stall accumulation:
 
@@ -105,14 +105,14 @@ Visible progress dominates hard signals for the same completed step: if a comple
 Intervention levels per top-level user turn:
 
 1. **L1 steer** after `maxThinkingSteps` soft stalls: `别再推导了。直接动手，或说清缺什么信息。` Resets the soft counter. Maximum two L1 interventions per turn.
-2. **L2 progress report** after two L1 interventions followed by `maxThinkingSteps` more soft stalls, or on a confirmed hard signal: `停。先报：进展、卡点、下一步。报完再继续。` Maximum one L2 intervention per turn.
+2. **L2 progress report** after two L1 interventions followed by `maxThinkingSteps` more soft stalls, or on a confirmed hard signal: `请简要汇报进展、卡点、下一步，随后立即继续执行；任务完成或受阻时直接返回任务要求的最终状态，无需等待确认。` Maximum one L2 intervention per turn.
 3. **L3 abort** after `maxThinkingSteps` soft stalls following L2, or a confirmed hard signal following L2. The reason is written to a visible status row (`compact-transcript-loopguard`) and the current operation is aborted through `ctx.abort()` without automatic retry.
 
 Per-turn loopguard allowances reset only at a true top-level run boundary (`before_agent_start`). Low-level `agent_start` events for retries, compaction recovery, queued continuations, and `agent.continue()` keep the current allowances.
 
 While Pi reports an extension-owned blocking UI prompt through `ui_prompt_start`/`ui_prompt_end`, L1/L2 messages are queued and flushed when the prompt ends. The plugin does not infer arbitrary `ask_user_question` internals. Every session, including executor sessions, is covered.
 
-Interventions and next-step outcomes are appended as JSONL. Intervention records have `kind: "intervention"`, `level` (`L1`/`L2`/`L3`), `reason`, `sessionId`, `timestamp`, `cwd`, and optional `model`; outcome records have `kind: "outcome"`, `level` (`L1`/`L2`), `gotProgress` (visible text or tool call in the next completed assistant step), `sessionId`, `timestamp`, `cwd`, and optional `model`. A failed L1/L2 `sendUserMessage()` writes a `kind: "failure"` record with `level`, `reason`, `error`, session fields, and optional `model`; it warns, does not write an intervention record or pending outcome, is not retried, and still consumes that turn's allowance. Logging adds no resident prompt cost.
+Interventions and next-step outcomes are appended as JSONL. Intervention records have `kind: "intervention"`, `level` (`L1`/`L2`/`L3`), `reason`, `sessionId`, `timestamp`, `cwd`, and optional `model`; outcome records have `kind: "outcome"`, `level` (`L1`/`L2`), `gotProgress` (visible text or tool call, including a `toolCall` block or non-empty `toolResults`, in the next completed assistant step), `sessionId`, `timestamp`, `cwd`, and optional `model`. A failed L1/L2 `sendUserMessage()` writes a `kind: "failure"` record with `level`, `reason`, `error`, session fields, and optional `model`; it warns, does not write an intervention record or pending outcome, is not retried, and still consumes that turn's allowance. Logging adds no resident prompt cost.
 
 The loop guard adds no system prompt, prompt section, tool registration, or cross-turn cooldown.
 
@@ -159,7 +159,7 @@ Configure the silence reminder only in the user-wide file `~/.pi/agent/compact-t
 | Option | Values | Default | Description |
 | --- | --- | --- | --- |
 | `silenceReminder.enabled` | `true`, `false` | `true` | Turns the silence reminder on or off. |
-| `silenceReminder.steps` | positive integer | `8` | Consecutive thinking-only assistant steps before one reminder. |
+| `silenceReminder.steps` | positive integer | `8` | Consecutive completed assistant steps with thinking but no visible text and no tool call before one reminder. |
 
 Project `.pi/compact-transcript.json` files never change reminder behavior, even when trusted. Missing or malformed user config falls back to the defaults; invalid reminder values emit a warning and use the default for that field.
 
@@ -219,7 +219,7 @@ It has no affiliation with upstream and makes no support commitment.
 Changes in this fork:
 
 - Added a conservative thinking-loop guard with soft-stall and hard-signal detection, L1/L2/L3 interventions, JSONL logging, and a log summarizer. It evaluates completed assistant steps only; streaming thinking deltas do not trigger interventions. It adds no resident system prompt, prompt section, tool registration, or cross-turn cooldown.
-- Added an independent silence reminder for consecutive thinking-only completed assistant steps, configured in the user-wide config with its own JSONL log and summarizer.
+- Added an independent silence reminder for consecutive completed assistant steps with thinking but no visible text and no tool call, configured in the user-wide config with its own JSONL log and summarizer.
 - Renamed the package and repository to `@shawn-svan/pi-thingking-loop-guard` / `SHAWNSVAN/pi-thingking-loop-guard`.
 - Retained the compact transcript rendering, commentary framing, tool previews and bursts, and run summaries from upstream.
 

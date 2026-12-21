@@ -1475,7 +1475,11 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		const intervention = loopResult?.intervention;
 		const silenceResult = advanceSilenceState(
 			state.silenceState,
-			{ message: event.message, outcome: (event as { outcome?: unknown }).outcome },
+			{
+				message: event.message,
+				outcome: (event as { outcome?: unknown }).outcome,
+				toolResults: (event as { toolResults?: unknown }).toolResults,
+			},
 			state.silenceConfig,
 			{ suppressReminder: Boolean(intervention) },
 		);
