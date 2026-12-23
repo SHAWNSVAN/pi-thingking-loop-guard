@@ -3,12 +3,16 @@ import { readFileSync } from "node:fs";
 export type SilenceReminderConfig = {
 	enabled: boolean;
 	steps: number;
+	intervalMinutes: number;
 };
 
 export const DEFAULT_SILENCE_CONFIG: SilenceReminderConfig = {
 	enabled: true,
 	steps: 8,
+	intervalMinutes: 5,
 };
+
+export type SilenceReminderTrigger = "steps" | "timer";
 
 export const SILENCE_CONFIG_FIELD = "silenceReminder";
 export const SILENCE_LOG_FILENAME = "compact-transcript-silence.jsonl";
@@ -55,7 +59,22 @@ export function parseSilenceConfig(root: unknown, warn: SilenceWarning = noWarni
 		}
 	}
 
-	return { enabled, steps };
+	let intervalMinutes = fallback.intervalMinutes;
+	if (source.intervalMinutes !== undefined) {
+		if (source.intervalMinutes === false) {
+			intervalMinutes = 0;
+		} else if (
+			typeof source.intervalMinutes === "number" &&
+			Number.isFinite(source.intervalMinutes) &&
+			source.intervalMinutes >= 0
+		) {
+			intervalMinutes = source.intervalMinutes;
+		} else {
+			configWarning(warn, `"${SILENCE_CONFIG_FIELD}.intervalMinutes" must be a non-negative number or false`);
+		}
+	}
+
+	return { enabled, steps, intervalMinutes };
 }
 
 export function loadSilenceConfig(path: string, warn: SilenceWarning = noWarning): SilenceReminderConfig {
@@ -206,6 +225,7 @@ export type SilenceReminderRecord = {
 	timestamp: string;
 	cwd: string;
 	steps: number;
+	source?: SilenceReminderTrigger;
 	model?: SilenceModelInfo;
 };
 
@@ -225,6 +245,7 @@ export type SilenceFailureRecord = {
 	timestamp: string;
 	cwd: string;
 	steps: number;
+	source?: SilenceReminderTrigger;
 	model?: SilenceModelInfo;
 };
 
@@ -235,6 +256,7 @@ export function createSilenceReminderRecord(input: {
 	timestamp: string;
 	cwd: string;
 	steps: number;
+	source?: SilenceReminderTrigger;
 	model?: SilenceModelInfo;
 }): SilenceReminderRecord {
 	return {
@@ -243,6 +265,7 @@ export function createSilenceReminderRecord(input: {
 		timestamp: input.timestamp,
 		cwd: input.cwd,
 		steps: input.steps,
+		...(input.source ? { source: input.source } : {}),
 		...(input.model ? { model: input.model } : {}),
 	};
 }
@@ -270,6 +293,7 @@ export function createSilenceFailureRecord(input: {
 	timestamp: string;
 	cwd: string;
 	steps: number;
+	source?: SilenceReminderTrigger;
 	model?: SilenceModelInfo;
 }): SilenceFailureRecord {
 	return {
@@ -279,6 +303,7 @@ export function createSilenceFailureRecord(input: {
 		timestamp: input.timestamp,
 		cwd: input.cwd,
 		steps: input.steps,
+		...(input.source ? { source: input.source } : {}),
 		...(input.model ? { model: input.model } : {}),
 	};
 }

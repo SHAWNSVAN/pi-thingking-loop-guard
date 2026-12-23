@@ -16,7 +16,7 @@ thinking-loop guard and an independent silence reminder. This fork is based on
 - Works with custom/external tools from other extensions; unknown tools preview their most meaningful string argument (command, code, query, path, url, ...) instead of raw JSON.
 - Expanded tool output still uses Pi's original renderer, so normal tool expansion works when details matter.
 - Detects stalled thinking loops with a conservative signal layer and applies three intervention levels (steer, progress report, abort) without adding a resident system prompt or tool registration.
-- Sends a silence reminder after consecutive completed assistant steps that contain thinking but no visible text and no tool call, independently of the compact rendering and loop-guard counters.
+- Sends a silence reminder after consecutive completed assistant steps that contain thinking but no visible text and no tool call, or every five minutes while the agent is working, independently of the compact rendering and loop-guard counters.
 
 ## Install
 
@@ -80,11 +80,11 @@ Toggling re-renders the visible transcript immediately — no reload needed. Wri
 
 After 8 consecutive completed assistant steps that contain thinking but no visible text and no tool call, the extension sends one steer message asking for a concise progress/blockers/next-step report followed immediately by continued work, or by returning the task contract's terminal state when complete or blocked, without waiting for confirmation (`请简要汇报进展、卡点、下一步，随后立即继续执行；任务完成或受阻时直接返回任务要求的最终状态，无需等待确认。`). The reminder adds no system prompt, prompt section, or tool registration. It applies to every session and model, including executor sessions.
 
-A visible-text or tool-call assistant step resets the silent-step streak. A tool call includes a `toolCall` content block or non-empty `toolResults`. A step with thinking and neither visible text nor a tool call still accumulates toward the threshold. At most one reminder is sent per top-level user turn; the injected steer message does not count as a new top-level turn or restore the allowance. Only a true top-level run boundary (`before_agent_start`) restores the per-turn reminder and loop-guard allowances; low-level `agent_start` events from retries, compaction recovery, queued continuations, and `agent.continue()` do not. A missing outcome is never fabricated: if no assistant step completes after a reminder, the summary reports it as a missing outcome.
+The same reminder is also sent every 5 minutes while the agent is working, measured from the latest user message or reminder/intervention. Sending a steps reminder, a timed reminder, or a loopguard L1/L2 intervention restarts the 5-minute interval; a timed reminder also resets the silent-step streak. The timer is cleared when the agent becomes idle (`agent_end`), on `session_shutdown`, and on session switches, and it does not keep the process alive. New user messages restart the interval. A visible-text or tool-call assistant step resets the silent-step streak. A tool call includes a `toolCall` content block or non-empty `toolResults`. A step with thinking and neither visible text nor a tool call still accumulates toward the threshold. At most one reminder is sent per top-level user turn; the injected steer message does not count as a new top-level turn or restore the allowance. Only a true top-level run boundary (`before_agent_start`) restores the per-turn reminder and loop-guard allowances; low-level `agent_start` events from retries, compaction recovery, queued continuations, and `agent.continue()` do not. A missing outcome is never fabricated: if no assistant step completes after a reminder, the summary reports it as a missing outcome.
 
 Loopguard is evaluated before the silence reminder for the same completed step. If loopguard intervenes (including a queued L1/L2 or an L3 abort), the silence reminder is suppressed for that step; a newly due reminder is deferred until a later step without a loopguard intervention. An already pending silence outcome is still recorded.
 
-Reminder events and the next completed assistant step's outcome are appended as JSONL. Reminder records contain `kind: "reminder"`, `sessionId`, `timestamp`, `cwd`, `steps`, and `model` when available; outcome records contain `kind: "outcome"`, `sessionId`, `timestamp`, `cwd`, `gotText`, and `model` when available. If `sendUserMessage()` fails, the extension writes a `kind: "failure"` record with the error and a warning, does not write a reminder record or create a pending outcome, does not retry in that turn, and still consumes the turn's reminder allowance. Log write failures warn and do not stop the reminder or session.
+Reminder events and the next completed assistant step's outcome are appended as JSONL. Reminder records contain `kind: "reminder"`, `sessionId`, `timestamp`, `cwd`, `steps`, optional `source` (`"steps"` or `"timer"`), and `model` when available; outcome records contain `kind: "outcome"`, `sessionId`, `timestamp`, `cwd`, `gotText`, and `model` when available. If `sendUserMessage()` fails, the extension writes a `kind: "failure"` record with the error, optional `source`, and a warning, does not write a reminder record or create a pending outcome, does not retry in that turn, and still consumes the turn's reminder allowance. Log write failures warn and do not stop the reminder or session.
 
 ### Loop guard and interventions
 
@@ -151,7 +151,8 @@ Configure the silence reminder only in the user-wide file `~/.pi/agent/compact-t
 {
   "silenceReminder": {
     "enabled": true,
-    "steps": 8
+    "steps": 8,
+    "intervalMinutes": 5
   }
 }
 ```
@@ -160,6 +161,7 @@ Configure the silence reminder only in the user-wide file `~/.pi/agent/compact-t
 | --- | --- | --- | --- |
 | `silenceReminder.enabled` | `true`, `false` | `true` | Turns the silence reminder on or off. |
 | `silenceReminder.steps` | positive integer | `8` | Consecutive completed assistant steps with thinking but no visible text and no tool call before one reminder. |
+| `silenceReminder.intervalMinutes` | non-negative number or `false` | `5` | Fixed interval in minutes while the agent is working; `0` or `false` disables the timed reminder. |
 
 Project `.pi/compact-transcript.json` files never change reminder behavior, even when trusted. Missing or malformed user config falls back to the defaults; invalid reminder values emit a warning and use the default for that field.
 

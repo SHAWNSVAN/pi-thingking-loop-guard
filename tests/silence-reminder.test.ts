@@ -10,8 +10,10 @@ import {
 	beginTopLevelTurn,
 	createSilenceState,
 	DEFAULT_SILENCE_CONFIG,
+	parseSilenceConfig,
 	SILENCE_REMINDER_MESSAGE,
 } from "../extensions/silence-reminder.ts";
+import { L1_STEER_MESSAGE } from "../extensions/loop-intervention.ts";
 import {
 	formatSilenceSummary,
 	resolveSilenceLogPath,
@@ -470,6 +472,167 @@ test("log and steer failures warn without breaking the reminder path", async () 
 	} finally {
 		await h.emit("session_shutdown");
 	}
+});
+
+const FIVE_MINUTES_MS = 5 * 60 * 1000;
+
+function longReasoning(tag: string, count = 30): string {
+	const lines: string[] = [];
+	for (let i = 0; i < count; i++) {
+		lines.push(
+			`${tag} pass ${i} inspects module ${i} and verifies invariant ${i} against requirement ${i} with concrete checks.`,
+		);
+	}
+	return lines.join("\n");
+}
+
+function reminders(h: ReturnType<typeof harness>) {
+	return h.sentUserMessages.filter((message) => message.content === SILENCE_REMINDER_MESSAGE);
+}
+
+test("fixed interval reminder fires every five minutes and resets on a new user message", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const h = await start({ silenceReminder: { steps: 100 } });
+	try {
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
+		await h.emit("agent_start");
+		t.mock.timers.tick(FIVE_MINUTES_MS - 1);
+		assert.equal(reminders(h).length, 0, "no timer reminder before five minutes");
+		t.mock.timers.tick(1);
+		assert.equal(reminders(h).length, 1);
+		assert.deepEqual(h.sentUserMessages[0], {
+			content: SILENCE_REMINDER_MESSAGE,
+			options: { deliverAs: "steer" },
+		});
+		assert.match(h.sentUserMessages[0].content, /汇报/);
+		assert.match(h.sentUserMessages[0].content, /继续执行/);
+		assert.match(h.sentUserMessages[0].content, /无需等待确认/);
+		let records = readLog();
+		assert.equal(records.length, 1);
+		assert.equal(records[0].kind, "reminder");
+		assert.equal(records[0].source, "timer");
+		assert.equal(records[0].steps, 100);
+
+		t.mock.timers.tick(FIVE_MINUTES_MS - 1);
+		assert.equal(reminders(h).length, 1, "next interval starts after the reminder");
+		t.mock.timers.tick(1);
+		assert.equal(reminders(h).length, 2);
+		records = readLog();
+		assert.deepEqual(records.map((record) => record.kind), ["reminder", "reminder"]);
+		assert.deepEqual(records.map((record) => record.source), ["timer", "timer"]);
+
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "next" });
+		t.mock.timers.tick(FIVE_MINUTES_MS - 1);
+		assert.equal(reminders(h).length, 2, "new user message restarts the interval");
+		t.mock.timers.tick(1);
+		assert.equal(reminders(h).length, 3);
+	} finally {
+		await h.emit("session_shutdown");
+		t.mock.timers.reset();
+	}
+});
+
+test("steps reminder resets the fixed interval timer without an immediate resend", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const h = await start({ silenceReminder: { steps: 1 } });
+	try {
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
+		await h.emit("agent_start");
+		t.mock.timers.tick(4 * 60 * 1000);
+		await emitStep(h, thinking());
+		assert.equal(h.sentUserMessages.length, 1);
+		assert.equal(h.sentUserMessages[0].content, SILENCE_REMINDER_MESSAGE);
+		assert.equal(readLog()[0].source, "steps");
+
+		t.mock.timers.tick(60 * 1000);
+		assert.equal(h.sentUserMessages.length, 1, "original five-minute deadline was reset");
+		t.mock.timers.tick(4 * 60 * 1000 - 1);
+		assert.equal(h.sentUserMessages.length, 1);
+		t.mock.timers.tick(1);
+		assert.equal(h.sentUserMessages.length, 2);
+		assert.equal(readLog().at(-1).source, "timer");
+	} finally {
+		await h.emit("session_shutdown");
+		t.mock.timers.reset();
+	}
+});
+
+test("loopguard L1 intervention resets the fixed interval timer", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const h = await start({ silenceReminder: { steps: 100 }, maxThinkingSteps: 1 });
+	try {
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
+		await h.emit("agent_start");
+		t.mock.timers.tick(4 * 60 * 1000);
+		await emitStep(h, thinking(longReasoning("Timer reset")));
+		assert.equal(h.sentUserMessages.length, 1);
+		assert.equal(h.sentUserMessages[0].content, L1_STEER_MESSAGE);
+
+		t.mock.timers.tick(60 * 1000);
+		assert.equal(h.sentUserMessages.length, 1, "original five-minute deadline was reset by loopguard");
+		t.mock.timers.tick(4 * 60 * 1000);
+		assert.equal(h.sentUserMessages.length, 2);
+		assert.equal(h.sentUserMessages[1].content, SILENCE_REMINDER_MESSAGE);
+		assert.equal(readLog().filter((record) => record.kind === "reminder").at(-1).source, "timer");
+	} finally {
+		await h.emit("session_shutdown");
+		t.mock.timers.reset();
+	}
+});
+
+test("idle, shutdown, and session switches do not send timer reminders", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const h = await start({ silenceReminder: { steps: 100 } });
+	try {
+		await h.emit("agent_start");
+		t.mock.timers.tick(4 * 60 * 1000);
+		await h.emit("agent_end");
+		t.mock.timers.tick(10 * 60 * 1000);
+		assert.equal(reminders(h).length, 0, "idle after agent_end must not send");
+
+		await h.emit("agent_start");
+		t.mock.timers.tick(4 * 60 * 1000);
+		await h.emit("session_shutdown");
+		t.mock.timers.tick(10 * 60 * 1000);
+		assert.equal(reminders(h).length, 0, "session_shutdown clears the timer");
+
+		await h.startSession("reload");
+		await h.emit("agent_start");
+		t.mock.timers.tick(4 * 60 * 1000);
+		await h.startSession("resume");
+		t.mock.timers.tick(10 * 60 * 1000);
+		assert.equal(reminders(h).length, 0, "session_start clears the previous session timer");
+	} finally {
+		t.mock.timers.reset();
+	}
+});
+
+test("silenceReminder.intervalMinutes config parsing, disabling, and invalid fallback", () => {
+	assert.equal(DEFAULT_SILENCE_CONFIG.intervalMinutes, 5);
+	assert.deepEqual(parseSilenceConfig({}), { enabled: true, steps: 8, intervalMinutes: 5 });
+	assert.deepEqual(parseSilenceConfig({ silenceReminder: { intervalMinutes: 2 } }), {
+		enabled: true,
+		steps: 8,
+		intervalMinutes: 2,
+	});
+	assert.equal(parseSilenceConfig({ silenceReminder: { intervalMinutes: 0 } }).intervalMinutes, 0);
+	assert.equal(parseSilenceConfig({ silenceReminder: { intervalMinutes: false } }).intervalMinutes, 0);
+
+	const warnings: string[] = [];
+	const invalid = parseSilenceConfig(
+		{ silenceReminder: { intervalMinutes: -1 } },
+		(message) => warnings.push(message),
+	);
+	assert.equal(invalid.intervalMinutes, 5);
+	assert.ok(warnings.some((message) => message.includes("silenceReminder.intervalMinutes")));
+	assert.ok(warnings.some((message) => message.includes("using default")));
+
+	const moreWarnings: string[] = [];
+	assert.equal(
+		parseSilenceConfig({ silenceReminder: { intervalMinutes: "5" } }, (message) => moreWarnings.push(message)).intervalMinutes,
+		5,
+	);
+	assert.equal(moreWarnings.length, 1);
 });
 
 test("extension loads and runs in an empty directory with no project files", async () => {

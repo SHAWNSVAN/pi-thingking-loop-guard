@@ -25,6 +25,7 @@ import {
 	SILENCE_REMINDER_MESSAGE,
 	type SilenceReminderConfig,
 	type SilenceReminderState,
+	type SilenceReminderTrigger,
 } from "./silence-reminder.ts";
 import {
 	beginTopLevelLoopguardTurn,
@@ -112,6 +113,8 @@ type RuntimeState = {
 	config: CompactTranscriptConfig;
 	silenceConfig: SilenceReminderConfig;
 	silenceState: SilenceReminderState;
+	silenceTimer?: ReturnType<typeof setTimeout>;
+	silenceTimerEpoch: number;
 	reasoningConfig: ReasoningSignalConfig;
 	loopState: LoopguardState;
 	toolsById: Map<string, ToolInfo>;
@@ -213,6 +216,7 @@ function getState(): RuntimeState {
 		config: { ...DEFAULT_CONFIG },
 		silenceConfig: { ...DEFAULT_SILENCE_CONFIG },
 		silenceState: createSilenceState(),
+		silenceTimerEpoch: 0,
 		reasoningConfig: { ...DEFAULT_REASONING_SIGNAL_CONFIG },
 		loopState: createLoopguardState(),
 		toolsById: new Map(),
@@ -232,6 +236,7 @@ function getState(): RuntimeState {
 	runtimeState.config = normalizeConfig(runtimeState.config);
 	runtimeState.silenceConfig ??= { ...DEFAULT_SILENCE_CONFIG };
 	runtimeState.silenceState ??= createSilenceState();
+	runtimeState.silenceTimerEpoch ??= 0;
 	runtimeState.reasoningConfig ??= { ...DEFAULT_REASONING_SIGNAL_CONFIG };
 	runtimeState.loopState ??= createLoopguardState();
 	runtimeState.thinkingHidden ??= true;
@@ -1133,6 +1138,50 @@ function appendLoopguardLog(record: unknown, ctx: ExtensionContext): void {
 	}
 }
 
+const SILENCE_INTERVAL_MINUTE_MS = 60_000;
+
+function clearSilenceTimer(): void {
+	if (state.silenceTimer !== undefined) {
+		clearTimeout(state.silenceTimer);
+		state.silenceTimer = undefined;
+	}
+}
+
+function invalidateSilenceTimer(): void {
+	state.silenceTimerEpoch += 1;
+	clearSilenceTimer();
+}
+
+function silenceIntervalMs(): number {
+	if (!state.silenceConfig.enabled) return 0;
+	const minutes = state.silenceConfig.intervalMinutes;
+	if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes <= 0) return 0;
+	return minutes * SILENCE_INTERVAL_MINUTE_MS;
+}
+
+function resetSilenceTimer(pi: ExtensionAPI, ctx: ExtensionContext, expectedEpoch = state.silenceTimerEpoch): void {
+	if (expectedEpoch !== state.silenceTimerEpoch) return;
+	state.silenceTimerEpoch += 1;
+	clearSilenceTimer();
+	if (!state.agentActive) return;
+	const delay = silenceIntervalMs();
+	if (delay <= 0) return;
+	const epoch = state.silenceTimerEpoch;
+	const timer = setTimeout(() => {
+		if (state.silenceTimer !== timer || epoch !== state.silenceTimerEpoch) return;
+		state.silenceTimer = undefined;
+		void handleSilenceTimer(pi, ctx, epoch);
+	}, delay);
+	timer.unref?.();
+	state.silenceTimer = timer;
+}
+
+async function handleSilenceTimer(pi: ExtensionAPI, ctx: ExtensionContext, epoch: number): Promise<void> {
+	if (epoch !== state.silenceTimerEpoch || !state.agentActive) return;
+	state.silenceState.streak = 0;
+	await sendSilenceReminder(pi, ctx, modelInfoFrom(ctx.model), "timer", epoch);
+}
+
 async function sendLoopguardMessage(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
@@ -1143,6 +1192,7 @@ async function sendLoopguardMessage(
 	const timestamp = new Date().toISOString();
 	const sessionId = silenceSessionId(ctx);
 	const cwd = ctx.cwd;
+	const epoch = state.silenceTimerEpoch;
 	try {
 		const message = level === "L1" ? L1_STEER_MESSAGE : L2_REPORT_MESSAGE;
 		const pending = pi.sendUserMessage(message, { deliverAs: "steer" }) as unknown;
@@ -1157,6 +1207,7 @@ async function sendLoopguardMessage(
 			`Compact transcript loop guard: failed to send ${level} intervention: ${errorMessage}`,
 			"warning",
 		);
+		resetSilenceTimer(pi, ctx, epoch);
 		return;
 	}
 	appendLoopguardLog(
@@ -1164,9 +1215,16 @@ async function sendLoopguardMessage(
 		ctx,
 	);
 	markInterventionDelivered(state.loopState, level);
+	resetSilenceTimer(pi, ctx, epoch);
 }
 
-async function sendSilenceReminder(pi: ExtensionAPI, ctx: ExtensionContext, model: ReturnType<typeof modelInfoFrom>): Promise<void> {
+async function sendSilenceReminder(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	model: ReturnType<typeof modelInfoFrom>,
+	trigger: SilenceReminderTrigger,
+	epoch = state.silenceTimerEpoch,
+): Promise<void> {
 	const sessionId = silenceSessionId(ctx);
 	const timestamp = new Date().toISOString();
 	const cwd = ctx.cwd;
@@ -1182,6 +1240,7 @@ async function sendSilenceReminder(pi: ExtensionAPI, ctx: ExtensionContext, mode
 				timestamp,
 				cwd,
 				steps: state.silenceConfig.steps,
+				source: trigger,
 				model,
 			}),
 			ctx,
@@ -1190,6 +1249,7 @@ async function sendSilenceReminder(pi: ExtensionAPI, ctx: ExtensionContext, mode
 			`Compact transcript silence reminder: failed to send reminder: ${errorMessage}`,
 			"warning",
 		);
+		resetSilenceTimer(pi, ctx, epoch);
 		return;
 	}
 	markSilenceReminderDelivered(state.silenceState);
@@ -1199,10 +1259,12 @@ async function sendSilenceReminder(pi: ExtensionAPI, ctx: ExtensionContext, mode
 			timestamp,
 			cwd,
 			steps: state.silenceConfig.steps,
+			source: trigger,
 			model,
 		}),
 		ctx,
 	);
+	resetSilenceTimer(pi, ctx, epoch);
 }
 
 async function flushLoopguardPromptQueue(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void> {
@@ -1390,6 +1452,8 @@ export default function compactTranscript(pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (event, ctx) => {
+		invalidateSilenceTimer();
+		state.agentActive = false;
 		restoreConfigFromBranch(ctx);
 		state.silenceConfig = loadSilenceConfig(join(getAgentDir(), "compact-transcript.json"), (message) =>
 			ctx.ui.notify(message, "warning"),
@@ -1419,15 +1483,28 @@ export default function compactTranscript(pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
+		invalidateSilenceTimer();
+		state.agentActive = false;
 		stopBlinkTimer();
 		ctx.ui.setStatus(STATUS_KEY, undefined);
 		ctx.ui.setStatus(LOOPGUARD_STATUS_KEY, undefined);
 		ctx.ui.setWorkingMessage();
 	});
 
+	pi.on("input", (event, ctx) => {
+		if (event.source === "extension") return;
+		resetSilenceTimer(pi, ctx);
+	});
+
+	pi.on("message_end", (event, ctx) => {
+		if (event.message?.role !== "user") return;
+		resetSilenceTimer(pi, ctx);
+	});
+
 	pi.on("before_agent_start", (_event, ctx) => {
 		beginTopLevelTurn(state.silenceState);
 		beginTopLevelLoopguardTurn(state.loopState);
+		resetSilenceTimer(pi, ctx);
 		ctx.ui.setStatus(LOOPGUARD_STATUS_KEY, undefined);
 	});
 
@@ -1436,10 +1513,12 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		captureTheme(ctx);
 		resetToolRun();
 		state.runStats = newRunStats();
+		if (state.silenceTimer === undefined) resetSilenceTimer(pi, ctx);
 	});
 
 	pi.on("agent_end", (_event, _ctx) => {
 		state.agentActive = false;
+		invalidateSilenceTimer();
 		state.currentBurst = [];
 		clearCurrentThought();
 		state.runningToolIds.clear();
@@ -1496,7 +1575,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 			);
 		}
 		if (silenceResult.remind) {
-			await sendSilenceReminder(pi, ctx, model);
+			await sendSilenceReminder(pi, ctx, model, "steps");
 		}
 		if (!loopResult) return;
 		for (const outcome of loopResult.outcomes ?? []) {
