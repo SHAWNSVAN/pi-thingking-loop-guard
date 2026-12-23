@@ -3,7 +3,7 @@
   "version": "0.1.1",
   "description": "A compact transcript extension for pi: collapsed thinking summaries and one-line tool previews.",
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": "Alan Hagedorn <avhagedorn@gmail.com>",
   "repository": {
     "type": "git",
