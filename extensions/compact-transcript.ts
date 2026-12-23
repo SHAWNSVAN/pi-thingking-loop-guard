@@ -167,9 +167,6 @@ function normalizeConfig(input: unknown, fallback = DEFAULT_CONFIG): CompactTran
 	let enabled = fallback.enabled;
 	if (typeof source.enabled === "boolean") {
 		enabled = source.enabled;
-	} else if (typeof source.mode === "string") {
-		// Pre-0.5 config persisted a mode string instead of an enabled flag.
-		enabled = source.mode !== "disabled" && source.mode !== "off";
 	}
 	const summaryStyle =
 		source.summaryStyle === "plain" || source.summaryStyle === "quote" || source.summaryStyle === "off"
@@ -1316,7 +1313,6 @@ function checkAndNotifyRecommendedSettings(ctx: ExtensionContext) {
 	if (startupSettingsNagShown) return;
 	startupSettingsNagShown = true;
 
-	// User previously dismissed the dialog.
 	if (readNagDismissedFlag()) return;
 
 	const settingsPath = join(getAgentDir(), "settings.json");
@@ -1400,8 +1396,8 @@ function setEnabled(enabled: boolean, pi: ExtensionAPI, ctx: ExtensionContext) {
 function parseBoolean(value: string | undefined): boolean | undefined {
 	if (!value) return undefined;
 	const normalized = value.trim().toLowerCase();
-	if (["on", "true", "yes", "1", "enabled"].includes(normalized)) return true;
-	if (["off", "false", "no", "0", "disabled"].includes(normalized)) return false;
+	if (["on", "true", "yes", "1"].includes(normalized)) return true;
+	if (["off", "false", "no", "0"].includes(normalized)) return false;
 	return undefined;
 }
 
@@ -1424,9 +1420,7 @@ function registerCommand(pi: ExtensionAPI) {
 				setEnabled(!isEnabled(), pi, ctx);
 				return;
 			}
-			// on/off, plus pre-0.5 mode names as legacy aliases.
-			const legacyOn = ["balanced", "aggressive", "debug"].includes(trimmed);
-			const parsed = legacyOn ? true : parseBoolean(trimmed);
+			const parsed = parseBoolean(trimmed);
 			if (parsed !== undefined) {
 				setEnabled(parsed, pi, ctx);
 				return;

@@ -73,7 +73,7 @@ pi -e git:github.com/SHAWNSVAN/pi-thingking-loop-guard
 /compact-transcript status   # 显示当前状态
 ```
 
-切换会立即重新渲染可见转录，无需重新加载。已完成的写入始终显示写入统计。0.5 之前的模式名称（`balanced`、`aggressive`、`debug`、`disabled`）作为 `on`/`off` 的旧版别名仍被接受。
+切换会立即重新渲染可见转录，无需重新加载。已完成的写入始终显示写入统计。
 
 ### 静默提醒
 
@@ -140,7 +140,7 @@ agent 工作期间还会每隔 5 分钟发送同一提醒，从最近一次用�
 | `summaryStyle` | `"plain"`、`"quote"`、`"off"` | `"plain"` | 将活动摘要渲染为弱化文本或 Markdown 引用块，或将其隐藏。 |
 | `highlightToolActions` | `true`、`false` | `false` | 加粗工具名称和 shell 命令，便于扫读。 |
 
-配置按以下顺序解析（优先级从高到低）：当前会话的 `/compact-transcript on|off`、受信任项目配置、用户级配置，最后是内置默认值（`enabled: true`、`summaryStyle: "plain"`、`highlightToolActions: false`）。除非 Pi 报告项目受信任，否则忽略项目配置。缺失文件、无效 JSON 和不支持的值会被忽略，并采用下一级回退。会话开关仍存储在现有会话条目中，旧版模式值仍受支持。
+配置按以下顺序解析（优先级从高到低）：当前会话的 `/compact-transcript on|off`、受信任项目配置、用户级配置，最后是内置默认值（`enabled: true`、`summaryStyle: "plain"`、`highlightToolActions: false`）。除非 Pi 报告项目受信任，否则忽略项目配置。缺失文件、无效 JSON 和不支持的值会被忽略，并采用下一级回退。会话开关仍存储在现有会话条目中。
 
 ### 静默提醒配置
 

@@ -90,10 +90,14 @@ test("malformed files and unsupported values fall back to the next level", async
 	assert.deepEqual(await resolvedConfig(), { enabled: true, summaryStyle: "quote", highlightToolActions: false });
 });
 
-test("legacy mode values still turn the extension on or off", async () => {
-	for (const [mode, enabled] of [["disabled", false], ["off", false], ["balanced", true], ["debug", true]] as const) {
+test("obsolete mode config values are treated as unknown", async () => {
+	for (const mode of ["balanced", "aggressive", "debug", "disabled"] as const) {
 		writeConfigs({ user: { mode } });
-		assert.equal((await resolvedConfig()).enabled, enabled, `mode: ${mode}`);
+		assert.deepEqual(
+			await resolvedConfig(),
+			{ enabled: true, summaryStyle: "plain", highlightToolActions: false },
+			`mode: ${mode}`,
+		);
 	}
 });
 
@@ -109,16 +113,19 @@ test("/compact-transcript toggles, sets and reports the state", async () => {
 		await h.command("");
 		assert.deepEqual(last(), { message: "Compact transcript: on", level: "info" });
 		await h.command("OFF");
+		for (const option of ["balanced", "aggressive", "debug", "disabled", "enabled"]) {
+			await h.command(option);
+			assert.equal(last()?.level, "error", `obsolete option ${option} is rejected`);
+			assert.match(last()!.message, /Unknown option/);
+		}
 		await h.command("status");
 		assert.deepEqual(last(), { message: "Compact transcript: off", level: "info" }, "status reports without changing");
-		await h.command("balanced");
-		assert.deepEqual(last(), { message: "Compact transcript: on", level: "info" }, "legacy mode names turn it on");
 		await h.command("loud");
 		assert.equal(last()?.level, "error", "unknown options are rejected");
 		assert.match(last()!.message, /Usage: \/compact-transcript \[on\|off\|status\]/);
 
 		// Each change is saved to the session so resume and /reload restore it.
-		assert.deepEqual(toggles(), [{ enabled: false }, { enabled: true }, { enabled: false }, { enabled: true }]);
+		assert.deepEqual(toggles(), [{ enabled: false }, { enabled: true }, { enabled: false }]);
 		assert.deepEqual(h.completions("o").map((c: { value: string }) => c.value), ["on", "off"]);
 		assert.deepEqual(h.completions("st").map((c: { value: string }) => c.value), ["status"]);
 	} finally {
