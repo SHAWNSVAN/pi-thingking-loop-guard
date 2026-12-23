@@ -1160,7 +1160,7 @@ function resetSilenceTimer(pi: ExtensionAPI, ctx: ExtensionContext, expectedEpoc
 	if (expectedEpoch !== state.silenceTimerEpoch) return;
 	state.silenceTimerEpoch += 1;
 	clearSilenceTimer();
-	if (!state.agentActive) return;
+	if (!state.agentActive || state.loopState.promptActive) return;
 	const delay = silenceIntervalMs();
 	if (delay <= 0) return;
 	const epoch = state.silenceTimerEpoch;
@@ -1174,7 +1174,7 @@ function resetSilenceTimer(pi: ExtensionAPI, ctx: ExtensionContext, expectedEpoc
 }
 
 async function handleSilenceTimer(pi: ExtensionAPI, ctx: ExtensionContext, epoch: number): Promise<void> {
-	if (epoch !== state.silenceTimerEpoch || !state.agentActive) return;
+	if (epoch !== state.silenceTimerEpoch || !state.agentActive || state.loopState.promptActive) return;
 	state.silenceState.streak = 0;
 	await sendSilenceReminder(pi, ctx, modelInfoFrom(ctx.model), "timer", epoch);
 }
@@ -1554,7 +1554,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 				toolResults: (event as { toolResults?: unknown }).toolResults,
 			},
 			state.silenceConfig,
-			{ suppressReminder: Boolean(intervention) },
+			{ suppressReminder: Boolean(intervention) || state.loopState.promptActive },
 		);
 		if (silenceResult.outcome) {
 			appendSilenceLog(
@@ -1609,11 +1609,15 @@ export default function compactTranscript(pi: ExtensionAPI) {
 
 	pi.on("ui_prompt_start", () => {
 		setLoopguardPromptActive(state.loopState, true);
+		// Blocking prompts suspend silence reminders; end restarts a full interval.
+		invalidateSilenceTimer();
 	});
 
 	pi.on("ui_prompt_end", async (_event, ctx) => {
 		setLoopguardPromptActive(state.loopState, false);
 		await flushLoopguardPromptQueue(pi, ctx);
+		state.silenceState.streak = 0;
+		if (state.agentActive) resetSilenceTimer(pi, ctx);
 	});
 
 	pi.on("message_update", (event, ctx) => {

@@ -607,6 +607,67 @@ test("idle, shutdown, and session switches do not send timer reminders", async (
 	}
 });
 
+test("UI prompt suspends silence reminders and restarts a full interval after prompt end", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const h = await start({ silenceReminder: { steps: 100 } });
+	try {
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
+		await h.emit("agent_start");
+		t.mock.timers.tick(2 * 60 * 1000);
+		await h.emit("ui_prompt_start", { type: "ui_prompt_start", reason: "ui_prompt", kind: "custom" });
+		t.mock.timers.tick(FIVE_MINUTES_MS);
+		assert.equal(reminders(h).length, 0, "original deadline does not fire while prompt is active");
+		await h.emit("input", { type: "input", source: "user" });
+		await h.emit("message_end", { type: "message_end", message: { role: "user", content: "answer" } });
+		await h.emit("agent_start");
+		t.mock.timers.tick(FIVE_MINUTES_MS * 2);
+		assert.equal(reminders(h).length, 0, "timer resets during prompt do not schedule reminders");
+		await h.emit("ui_prompt_end", { type: "ui_prompt_end", reason: "ui_prompt", kind: "custom" });
+		t.mock.timers.tick(FIVE_MINUTES_MS - 1);
+		assert.equal(reminders(h).length, 0, "full interval starts at prompt end");
+		t.mock.timers.tick(1);
+		assert.equal(reminders(h).length, 1);
+		assert.equal(readLog().at(-1).source, "timer");
+	} finally {
+		await h.emit("session_shutdown");
+		t.mock.timers.reset();
+	}
+});
+
+test("UI prompt suppresses step reminders and clears the step count on prompt end", async () => {
+	const h = await start({ silenceReminder: { steps: 2 } });
+	try {
+		await h.emit("agent_start");
+		await h.emit("ui_prompt_start", { type: "ui_prompt_start", reason: "ui_prompt", kind: "custom" });
+		for (let i = 0; i < 3; i++) await emitStep(h, thinking());
+		assert.equal(reminders(h).length, 0, "no steps reminder while prompt is active");
+		await h.emit("ui_prompt_end", { type: "ui_prompt_end", reason: "ui_prompt", kind: "custom" });
+		await emitStep(h, thinking());
+		assert.equal(reminders(h).length, 0, "step count was cleared at prompt end");
+		await emitStep(h, thinking());
+		assert.equal(reminders(h).length, 1, "threshold restarts from zero");
+		assert.equal(readLog().at(-1).source, "steps");
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
+test("UI prompt end while agent is idle does not start the silence timer", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const h = await start({ silenceReminder: { steps: 100 } });
+	try {
+		await h.emit("agent_start");
+		await h.emit("ui_prompt_start", { type: "ui_prompt_start", reason: "ui_prompt", kind: "custom" });
+		await h.emit("agent_end");
+		await h.emit("ui_prompt_end", { type: "ui_prompt_end", reason: "ui_prompt", kind: "custom" });
+		t.mock.timers.tick(FIVE_MINUTES_MS * 2);
+		assert.equal(reminders(h).length, 0);
+	} finally {
+		await h.emit("session_shutdown");
+		t.mock.timers.reset();
+	}
+});
+
 test("silenceReminder.intervalMinutes config parsing, disabling, and invalid fallback", () => {
 	assert.equal(DEFAULT_SILENCE_CONFIG.intervalMinutes, 5);
 	assert.deepEqual(parseSilenceConfig({}), { enabled: true, steps: 8, intervalMinutes: 5 });
