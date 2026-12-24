@@ -143,9 +143,7 @@ type RuntimeState = {
 	assistantComponents: Set<any>;
 	currentTheme?: Theme;
 	thinkingHidden: boolean;
-	currentThoughtHeading?: string;
-	currentThoughtChars?: number;
-	thoughtAnchorId?: string;
+	currentThoughtIndex?: number;
 	sessionId?: string;
 };
 
@@ -563,9 +561,7 @@ function resetToolRun() {
 	state.currentBurst = [];
 	state.hiddenToolIds = new Set();
 	state.runningToolIds = new Set();
-	state.currentThoughtHeading = undefined;
-	state.currentThoughtChars = undefined;
-	state.thoughtAnchorId = undefined;
+	state.currentThoughtIndex = undefined;
 	stopBlinkTimer();
 }
 
@@ -668,109 +664,104 @@ function textSignalHasVisibleContent(assistantMessageEvent: any): boolean {
 	return false;
 }
 
-function thoughtTickerEnabled(): boolean {
-	// The ticker is a compact replacement for hidden thinking. When thinking is
-	// fully visible, showing the same headline under a tool would be duplicate.
-	return isEnabled() && state.thinkingHidden;
+function paint(theme: Theme | undefined, color: string, text: string): string {
+	return theme ? theme.fg(color, text) : text;
 }
 
-function cleanThoughtHeading(line: string): string {
-	let clean = oneLine(line)
-		.replace(/^#{1,6}\s+/, "")
-		.replace(/^[-*]\s+/, "")
-		.trim();
-	clean = clean
-		.replace(/^\*\*(.+)\*\*$/, "$1")
-		.replace(/^__(.+)__$/, "$1")
-		.replace(/^`(.+)`$/, "$1");
-	return clean.trim();
+function thinkingLines(text: unknown): string[] {
+	if (typeof text !== "string") return [];
+	return text
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0);
 }
 
-function extractThoughtHeading(text: unknown): string {
-	if (typeof text !== "string") return "";
-	const firstLine = text.split(/\r?\n/).find((line) => line.trim().length > 0);
-	return firstLine ? cleanThoughtHeading(firstLine) : "";
+function historyThoughtLine(text: unknown, theme: Theme | undefined): string {
+	return paint(theme, "dim", `↳ think · ${thinkingLines(text).length} lines`);
 }
 
-function latestThought(message: any): { heading: string; chars: number } | undefined {
-	if (!Array.isArray(message?.content)) return undefined;
-	for (let i = message.content.length - 1; i >= 0; i--) {
-		const content = message.content[i];
-		if (content?.type === "thinking" && typeof content.thinking === "string") {
-			return {
-				heading: extractThoughtHeading(content.thinking),
-				chars: Array.from(content.thinking).length,
-			};
+function currentThoughtLines(text: unknown, theme: Theme | undefined): string[] {
+	const lines = thinkingLines(text);
+	if (lines.length === 0) return [];
+	if (lines.length <= 6) return lines.map((line) => paint(theme, "thinkingText", line));
+	return [
+		...lines.slice(0, 3).map((line) => paint(theme, "thinkingText", line)),
+		paint(theme, "dim", `… ${lines.length} lines total`),
+		...lines.slice(-3).map((line) => paint(theme, "thinkingText", line)),
+	];
+}
+
+function invalidateStreamingAssistants() {
+	for (const component of state.assistantComponents) {
+		if (!component?.isStreaming) continue;
+		try {
+			component.invalidate?.();
+		} catch {
+			state.assistantComponents.delete(component);
 		}
 	}
-	return undefined;
 }
 
-function invalidateToolById(id: string | undefined) {
-	if (!id) return;
-	state.toolsById.get(id)?.invalidate?.();
-}
-
-function latestVisibleTool(): ToolInfo | undefined {
-	return Array.from(state.toolsById.values())
-		.reverse()
-		.find((tool) => !tool.hidden);
+function resetCurrentThought() {
+	state.currentThoughtIndex = undefined;
 }
 
 function clearCurrentThought() {
-	if (!state.currentThoughtHeading && !state.thoughtAnchorId) return;
-	const previousAnchorId = state.thoughtAnchorId;
-	state.currentThoughtHeading = undefined;
-	state.currentThoughtChars = undefined;
-	state.thoughtAnchorId = undefined;
-	invalidateToolById(previousAnchorId);
+	if (state.currentThoughtIndex === undefined) return;
+	state.currentThoughtIndex = undefined;
+	invalidateStreamingAssistants();
 }
 
-function setCurrentThought(heading: string, chars: number) {
-	const nextHeading = oneLine(heading);
-	if (!thoughtTickerEnabled() || !nextHeading) {
+function setCurrentThought(index: number) {
+	if (index < 0 || !isEnabled() || !state.thinkingHidden) {
 		clearCurrentThought();
 		return;
 	}
-
-	const previousAnchorId = state.thoughtAnchorId;
-	const nextAnchorId = latestVisibleTool()?.id;
-	const changed =
-		state.currentThoughtHeading !== nextHeading ||
-		state.currentThoughtChars !== chars ||
-		previousAnchorId !== nextAnchorId;
-	state.currentThoughtHeading = nextHeading;
-	state.currentThoughtChars = chars;
-	state.thoughtAnchorId = nextAnchorId;
-	if (!changed) return;
-
-	invalidateToolById(previousAnchorId);
-	if (nextAnchorId !== previousAnchorId) invalidateToolById(nextAnchorId);
+	if (state.currentThoughtIndex === index) return;
+	state.currentThoughtIndex = index;
+	invalidateStreamingAssistants();
 }
 
-function updateCurrentThoughtFromMessage(message: any) {
-	const thought = latestThought(message);
-	// A new thinking block starts empty; keep showing the previous heading until
-	// the replacement has real text so the ticker does not blink off/on between
-	// tool completion and the next streamed thought.
-	if (thought?.heading) setCurrentThought(thought.heading, thought.chars);
+function thinkingIndexFromEvent(message: any, event: any): number {
+	const content = message?.content;
+	if (!Array.isArray(content)) return -1;
+	if (typeof event?.contentIndex === "number" && content[event.contentIndex]?.type === "thinking") {
+		return event.contentIndex;
+	}
+	for (let i = content.length - 1; i >= 0; i--) {
+		if (content[i]?.type === "thinking") return i;
+	}
+	return -1;
 }
 
-function anchorCurrentThoughtTo(info: ToolInfo) {
-	if (!thoughtTickerEnabled() || !state.currentThoughtHeading || state.thoughtAnchorId === info.id) return;
-	const previousAnchorId = state.thoughtAnchorId;
-	state.thoughtAnchorId = info.id;
-	invalidateToolById(previousAnchorId);
-	info.invalidate?.();
+function messageHasVisibleText(message: any): boolean {
+	return (
+		Array.isArray(message?.content) &&
+		message.content.some(
+			(content: any) => content?.type === "text" && typeof content.text === "string" && content.text.trim().length > 0,
+		)
+	);
 }
 
-function currentThoughtLine(toolCallId: string, theme: Theme): string {
-	const renderAnchorId = latestVisibleTool()?.id ?? state.thoughtAnchorId;
-	if (!thoughtTickerEnabled() || renderAnchorId !== toolCallId || !state.currentThoughtHeading) return "";
-	const prefix = "  ↳ ";
-	const chars = state.currentThoughtChars ?? 0;
-	const size = chars > 0 ? theme.fg("dim", `${formatCharCount(chars)} · `) : "";
-	return theme.fg("dim", prefix) + size + theme.fg("thinkingText", state.currentThoughtHeading);
+function hasBoundaryAfter(content: any[], index: number): boolean {
+	for (let i = index + 1; i < content.length; i++) {
+		const block = content[i];
+		if (!block) continue;
+		if (block.type === "toolCall") return true;
+		if (block.type === "text" && typeof block.text === "string" && block.text.trim().length > 0) return true;
+	}
+	return false;
+}
+
+function updateCurrentThoughtFromMessage(message: any, event: any) {
+	const index = thinkingIndexFromEvent(message, event);
+	if (index < 0) return;
+	const content = Array.isArray(message?.content) ? message.content : [];
+	if (hasBoundaryAfter(content, index)) {
+		clearCurrentThought();
+		return;
+	}
+	setCurrentThought(index);
 }
 
 function upsertToolInfo(id: string, name: string, args: any, invalidate?: () => void): ToolInfo {
@@ -824,6 +815,7 @@ function joinBurst(info: ToolInfo) {
 }
 
 function beginTool(id: string, name: string, args: any) {
+	clearCurrentThought();
 	const info = upsertToolInfo(id, name, args);
 	setToolHidden(info, false);
 	info.burstCount = 1;
@@ -834,10 +826,9 @@ function beginTool(id: string, name: string, args: any) {
 	ensureBlinkTimer();
 	recordToolStart(name, args);
 	joinBurst(info);
-	anchorCurrentThoughtTo(info);
 	// The component may already be on screen from argument streaming; repaint
-	// now so the running marker, burst count, and thought ticker appear
-	// immediately instead of waiting for the next result event or blink tick.
+	// now so the running marker and burst count appear immediately instead of
+	// waiting for the next result event or blink tick.
 	info.invalidate?.();
 }
 
@@ -955,16 +946,17 @@ function compactToolLine(
 	);
 }
 
-// A one-line component that truncates once per width. Every transcript row is
-// rendered on every frame, so re-truncating ANSI-styled text each time adds up.
-function cachedLine(text: string, ellipsis: string): Component {
+// Components that truncate once per width. Every transcript row is rendered on
+// every frame, so re-truncating ANSI-styled text each time adds up.
+function cachedLines(lines: string[], ellipsis: string): Component {
 	let cachedWidth = -1;
 	let cached: string[] = [];
 	return {
 		render(width: number) {
 			if (width !== cachedWidth) {
 				cachedWidth = width;
-				cached = [truncateToWidth(text, Math.max(0, width), ellipsis)];
+				const safeWidth = Math.max(0, width);
+				cached = lines.map((line) => truncateToWidth(line, safeWidth, ellipsis));
 			}
 			return cached;
 		},
@@ -972,6 +964,10 @@ function cachedLine(text: string, ellipsis: string): Component {
 			cachedWidth = -1;
 		},
 	};
+}
+
+function cachedLine(text: string, ellipsis: string): Component {
+	return cachedLines([text], ellipsis);
 }
 
 function patchToolExecutionComponent() {
@@ -1048,10 +1044,6 @@ function patchToolExecutionComponent() {
 		}
 
 		this.selfRenderContainer.addChild(cachedLine(line, theme.fg("dim", "…")));
-		const thoughtLine = currentThoughtLine(this.toolCallId, theme);
-		if (thoughtLine) {
-			this.selfRenderContainer.addChild(cachedLine(thoughtLine, theme.fg("dim", "…")));
-		}
 	};
 
 	proto.render = function patchedRender(width: number) {
@@ -1067,7 +1059,6 @@ function patchToolExecutionComponent() {
 		proto.handleMouse = function patchedHandleMouse(event: any) {
 			if (this.hideComponent || this.__compactTranscriptHidden) return undefined;
 			if (!this.__compactTranscriptForceSelf) return originalHandleMouse.call(this, event);
-			// Only the tool row toggles; the thought ticker below it does not.
 			if (event?.y !== 0 || event.type !== "click" || event.button !== "left" || !this.result) return undefined;
 			this.setExpanded(!this.expanded);
 			return { handled: true };
@@ -1156,18 +1147,22 @@ function patchAssistantMessageComponent() {
 	proto.updateContent = function patchedUpdateContent(this: any, message: any, isStreaming = this.isStreaming) {
 		state.assistantComponents.add(this);
 		state.thinkingHidden = !!this.hideThinkingBlock;
-		if (!state.thinkingHidden) clearCurrentThought();
-		if (!isEnabled() || !Array.isArray(message?.content)) {
+		if (!isEnabled()) {
+			resetCurrentThought();
 			return originalUpdateContent.call(this, message, isStreaming);
 		}
 		if (!this.hideThinkingBlock) {
+			resetCurrentThought();
 			const result = originalUpdateContent.call(this, message, isStreaming);
 			// Assistant text ends a tool burst, as in the hidden-thinking path below.
-			if (message.content.some((c: any) => c.type === "text" && c.text?.trim())) state.currentBurst = [];
+			if (Array.isArray(message?.content) && message.content.some((c: any) => c.type === "text" && c.text?.trim())) {
+				state.currentBurst = [];
+			}
 			frameCommentary(this, message);
 			return result;
 		}
-		if (!this.contentContainer || typeof this.contentContainer.clear !== "function") {
+		if (!Array.isArray(message?.content) || !this.contentContainer || typeof this.contentContainer.clear !== "function") {
+			resetCurrentThought();
 			return originalUpdateContent.call(this, message, isStreaming);
 		}
 
@@ -1176,31 +1171,59 @@ function patchAssistantMessageComponent() {
 		this.contentContainer.clear();
 		this.hasToolCalls = message.content.some((c: any) => c.type === "toolCall");
 
-		// Thinking blocks are suppressed entirely; only real text is rendered.
-		const texts = message.content.filter((c: any) => c.type === "text" && c.text?.trim());
-		if (texts.length === 0) return;
+		let activeThoughtIndex =
+			isStreaming &&
+			state.currentThoughtIndex !== undefined &&
+			message.content[state.currentThoughtIndex]?.type === "thinking"
+				? state.currentThoughtIndex
+				: undefined;
+		if (activeThoughtIndex !== undefined && hasBoundaryAfter(message.content, activeThoughtIndex)) {
+			resetCurrentThought();
+			activeThoughtIndex = undefined;
+		}
 
-		if (!this.hasToolCalls && state.runningToolIds.size === 0) clearCurrentThought();
+		const theme = state.currentTheme;
+		const ellipsis = paint(theme, "dim", "…");
+		let needsSpacer = true;
+		const addVisibleChild = (child: Component) => {
+			if (needsSpacer) {
+				this.contentContainer.addChild(new Spacer(1));
+				needsSpacer = false;
+			}
+			this.contentContainer.addChild(child);
+		};
+		let hasVisibleText = false;
+		for (let i = 0; i < message.content.length; i++) {
+			const content = message.content[i];
+			if (content?.type === "thinking") {
+				if (i === activeThoughtIndex) {
+					const lines = currentThoughtLines(content.thinking, theme);
+					if (lines.length > 0) addVisibleChild(cachedLines(lines, ellipsis));
+				} else {
+					addVisibleChild(cachedLine(historyThoughtLine(content.thinking, theme), ellipsis));
+				}
+			} else if (content?.type === "text" && content.text?.trim()) {
+				hasVisibleText = true;
+				addVisibleChild(
+					new Markdown(content.text.trim(), this.outputPad, 0, this.markdownTheme, undefined, {
+						transform: (markdown: string, availableWidth: number) =>
+							applyMarkdownTransformers(
+								markdown,
+								(this as any).markdownTransformers,
+								"assistant",
+								(this as any).isStreaming ?? false,
+								availableWidth,
+							),
+					}),
+				);
+			}
+		}
+		if (needsSpacer) return;
+
 		// Assistant text ends a tool burst. The live path also does this via
 		// message_update events; doing it here too keeps hydrated history from
 		// grouping tool rows across turn boundaries.
-		state.currentBurst = [];
-
-		this.contentContainer.addChild(new Spacer(1));
-		for (const content of texts) {
-			this.contentContainer.addChild(
-				new Markdown(content.text.trim(), this.outputPad, 0, this.markdownTheme, undefined, {
-					transform: (markdown: string, availableWidth: number) =>
-						applyMarkdownTransformers(
-							markdown,
-							(this as any).markdownTransformers,
-							"assistant",
-							(this as any).isStreaming ?? false,
-							availableWidth,
-						),
-				}),
-			);
-		}
+		if (hasVisibleText) state.currentBurst = [];
 		frameCommentary(this, message);
 	};
 
@@ -1643,6 +1666,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		);
 		state.loopState = createLoopguardState();
 		captureTheme(ctx);
+		clearCurrentThought();
 		// Drop all per-tool state and component registries from the previous
 		// session; stale burst counts otherwise corrupt the rebuilt transcript
 		// after resume or /reload.
@@ -1663,6 +1687,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 	pi.on("session_shutdown", async (_event, ctx) => {
 		invalidateSilenceTimer();
 		state.agentActive = false;
+		clearCurrentThought();
 		stopBlinkTimer();
 		ctx.ui.setStatus(STATUS_KEY, undefined);
 		ctx.ui.setStatus(LOOPGUARD_STATUS_KEY, undefined);
@@ -1674,7 +1699,12 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		resetSilenceTimer(pi, ctx);
 	});
 
+	pi.on("message_start", (event, _ctx) => {
+		if (event.message?.role === "assistant" || event.message?.role === "user") clearCurrentThought();
+	});
+
 	pi.on("message_end", (event, ctx) => {
+		if (event.message?.role === "assistant") clearCurrentThought();
 		if (event.message?.role !== "user") return;
 		resetSilenceTimer(pi, ctx);
 	});
@@ -1689,6 +1719,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 	pi.on("agent_start", (_event, ctx) => {
 		state.agentActive = true;
 		captureTheme(ctx);
+		clearCurrentThought();
 		resetToolRun();
 		state.runStats = newRunStats();
 		if (state.silenceTimer === undefined) resetSilenceTimer(pi, ctx);
@@ -1808,11 +1839,16 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		captureTheme(ctx);
 		const type = event.assistantMessageEvent?.type;
 		if (typeof type === "string" && type.startsWith("thinking_")) {
-			updateCurrentThoughtFromMessage(event.message);
+			updateCurrentThoughtFromMessage(event.message, event.assistantMessageEvent);
+		}
+		if (typeof type === "string" && type.startsWith("toolcall_")) {
+			clearCurrentThought();
+		}
+		if (type === "text_start" && messageHasVisibleText(event.message)) {
+			clearCurrentThought();
 		}
 		if (textSignalHasVisibleContent(event.assistantMessageEvent)) {
-			const messageHasToolCall = Array.isArray(event.message?.content) && event.message.content.some((content: any) => content.type === "toolCall");
-			if (!messageHasToolCall && state.runningToolIds.size === 0) clearCurrentThought();
+			clearCurrentThought();
 			// Visible assistant text ends the current tool burst. Do not split on
 			// text_start alone: some providers create empty text blocks before a
 			// tool-only turn, and those blocks are hidden from the transcript.

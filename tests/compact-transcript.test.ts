@@ -5,7 +5,7 @@ import { AssistantMessageComponent, initTheme, ToolExecutionComponent } from "@e
 import { stripTerminalSequences, Text, truncateToWidth, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import compactTranscript from "../extensions/compact-transcript.ts";
 
-test("compact tool and thought rows use render width and recover on resize", async () => {
+test("compact tool rows use render width and recover on resize", async () => {
 	const handlers = new Map<string, Function>();
 	const theme = {
 		fg: (_color: string, text: string) => `\x1b[36m${text}\x1b[39m`,
@@ -36,25 +36,12 @@ test("compact tool and thought rows use render width and recover on resize", asy
 		checkTool(220); // Beyond the old 104-cell preview cap.
 		checkTool(24);
 		checkTool(600); // No invalidate/update between widths: recover the full line.
-
-		const heading = `Considering ${"界🙂é ".repeat(35)}END_OF_THOUGHT`;
-		emit("message_update", {
-			assistantMessageEvent: { type: "thinking_delta" },
-			message: { content: [{ type: "thinking", thinking: heading }] },
-		});
-		const thoughtRow = `  ↳ ${Array.from(heading).length} chars · ${heading}`;
-		for (const width of [220, 24, 600]) {
-			const lines = component.render(width);
-			assert.equal(lines.length, 2, "thought ticker stays a single row");
-			assert.equal(stripTerminalSequences(lines[1]), stripTerminalSequences(truncateToWidth(thoughtRow, width, "…")));
-			assert.ok(lines.every((line) => visibleWidth(line) <= width));
-		}
 	} finally {
 		await emit("session_shutdown");
 	}
 });
 
-test("compact tool and thought rows reuse their truncated line until the width changes", async () => {
+test("compact tool rows reuse their truncated line until the width changes", async () => {
 	const handlers = new Map<string, Function>();
 	const theme = {
 		fg: (_color: string, text: string) => `\x1b[36m${text}\x1b[39m`,
@@ -77,9 +64,10 @@ test("compact tool and thought rows reuse their truncated line until the width c
 			assistantMessageEvent: { type: "thinking_delta" },
 			message: { content: [{ type: "thinking", thinking: "Considering the cache" }] },
 		});
+		assert.equal(component.render(600).length, 1, "a thought stream never adds a row to a tool");
 		const rows = (Reflect.get(component, "selfRenderContainer") as { children: { render(width: number): string[] }[] })
 			.children;
-		assert.equal(rows.length, 2, "tool row and thought row");
+		assert.equal(rows.length, 1, "tool row only");
 		for (const row of rows) {
 			const first = row.render(80);
 			assert.equal(row.render(80), first, "same width reuses the truncated line");
@@ -250,16 +238,7 @@ test("clicking a compact tool row toggles only that tool", async () => {
 		assert.equal(click(clicked, 0, { button: "right" }), undefined, "right clicks are ignored");
 		assert.equal(expanded(clicked), false);
 
-		// The thought row only shows while pi hides thinking; earlier tests may have turned that off.
-		Reflect.set(Reflect.get(globalThis, Symbol.for("pi-compact-transcript.state")), "thinkingHidden", true);
-		emit("message_update", {
-			assistantMessageEvent: { type: "thinking_delta" },
-			message: { content: [{ type: "thinking", thinking: "Considering the files" }] },
-		});
-		assert.equal(other.render(80).length, 2, "thought row is shown under the latest tool");
-		assert.equal(click(other, 1, { height: 2 }), undefined, "the thought row does not toggle");
-		assert.equal(expanded(other), false);
-
+		assert.equal(other.render(80).length, 1, "tool rows stay a single line");
 		assert.deepEqual(click(clicked, 0), { handled: true });
 		assert.equal(expanded(clicked), true);
 		assert.equal(expanded(other), false, "other tools stay collapsed");

@@ -14,7 +14,7 @@ thinking-loop guard and an independent silence reminder. This fork is based on
 - Consecutive uses of the same tool coalesce into a single row, e.g. `◆ 4× read src/foo.ts {12 lines · 1.2k chars · 8s}`. Edit and write previews show git-style counts such as `{+3/-1}` and `{+42/-0}` with additions in green and deletions in red; no diff content is rendered. Failed tools always get their own visible row.
 - `ask_user_question` rows show a single-line question summary (`[header] question`), with the first question plus a count when several are asked, instead of raw JSON; long questions are capped and keep a full-text path.
 - Multi-tool agent runs end with a one-line summary, e.g. `Read 6 files, edited 2, ran 3 commands, 1 failed · 42s`. Single-tool runs do not get a summary.
-- When `hideThinkingBlock` is enabled, thinking blocks are suppressed and the first non-empty line of the latest thinking is shown as a compact `↳ 1.2k chars · ...` ticker below the latest visible tool row. With thinking visible, Pi renders it normally.
+- When `hideThinkingBlock` is enabled, each finished or restored `thinking` block collapses to one dim `↳ think · N lines` placeholder (N is the number of non-empty lines), while the latest streaming thinking block stays visible in the message: up to 6 non-empty lines are shown in full, and longer blocks show the first 3 lines, `… N lines total`, and the last 3 lines. After `thinking_end` the current head/tail stay visible until the next thinking block starts, visible assistant text starts, a tool call starts, a new assistant/user message starts, `agent_end`, or session resume; the segment then becomes a history placeholder. With thinking visible, Pi renders it normally. Thinking full text is not written to local files and has no path display in this extension.
 - Works with custom/external tools from other extensions; unknown tools preview their most meaningful string argument (command, code, query, path, url, ...) instead of raw JSON.
 - Expanded tool output still uses Pi's original renderer, so normal tool expansion works when details matter.
 - Detects stalled thinking loops with a conservative signal layer and applies three intervention levels (steer, progress report, abort) without adding a resident system prompt or tool registration.
@@ -66,7 +66,7 @@ Recommended Pi settings (`~/.pi/agent/settings.json` or `/settings`):
 }
 ```
 
-Thinking suppression only applies when `hideThinkingBlock` is on; with it off, Pi renders thinking traces normally. Commentary styling works with either setting. A message is identified as commentary once it contains a tool call, so streaming text stays unframed until that tool call arrives.
+Thinking suppression only applies when `hideThinkingBlock` is on; with it off, Pi renders thinking traces normally. With it on, historical thinking blocks render as one-line placeholders and the currently streaming block renders head/tail lines inside the message as described above; thinking full text has no local file or path (only truncated tool results keep full-text files). Commentary styling works with either setting. A message is identified as commentary once it contains a tool call, so streaming text stays unframed until that tool call arrives.
 
 ### Commands
 
