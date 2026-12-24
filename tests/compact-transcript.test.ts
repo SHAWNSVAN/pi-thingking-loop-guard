@@ -42,10 +42,11 @@ test("compact tool and thought rows use render width and recover on resize", asy
 			assistantMessageEvent: { type: "thinking_delta" },
 			message: { content: [{ type: "thinking", thinking: heading }] },
 		});
+		const thoughtRow = `  ↳ ${Array.from(heading).length} chars · ${heading}`;
 		for (const width of [220, 24, 600]) {
 			const lines = component.render(width);
 			assert.equal(lines.length, 2, "thought ticker stays a single row");
-			assert.equal(stripTerminalSequences(lines[1]), stripTerminalSequences(truncateToWidth(`  ↳ ${heading}`, width, "…")));
+			assert.equal(stripTerminalSequences(lines[1]), stripTerminalSequences(truncateToWidth(thoughtRow, width, "…")));
 			assert.ok(lines.every((line) => visibleWidth(line) <= width));
 		}
 	} finally {

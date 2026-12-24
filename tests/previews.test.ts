@@ -148,7 +148,7 @@ test("edit and write rows show git-style line counts instead of output", async (
 		await h.assistantText();
 		const failed = await h.start("failed", "write", { path: "d.ts", content: "x\n" });
 		await h.finish("failed", { isError: true, content: [{ type: "text", text: "EACCES" }] });
-		assert.equal(row(failed), "◆ write d.ts {EACCES}", "a failed write shows its error, not counts");
+		assert.equal(row(failed), "◆ write d.ts {EACCES · error}", "a failed write shows its error, not counts");
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -188,7 +188,7 @@ test("the status marker shows running, success and failure", async () => {
 		await h.finish("failed", { isError: true, content: [{ type: "text", text: "exit 1" }] });
 		assert.ok(row(failed).startsWith("<error>◆ </error>"), "failure: red");
 		assert.ok(row(failed).includes("<muted>"), "failed rows keep higher-contrast text");
-		assert.equal(stripTags(row(failed)), "◆ $ false {exit 1}");
+		assert.equal(stripTags(row(failed)), "◆ $ false {exit 1 · error}");
 	} finally {
 		await h.emit("session_shutdown");
 	}

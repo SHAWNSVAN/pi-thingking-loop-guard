@@ -7,7 +7,7 @@ import {
 	ToolExecutionComponent,
 } from "@earendil-works/pi-coding-agent";
 import { type Component, Markdown, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -58,6 +58,10 @@ const SUMMARY_ENTRY_TYPE = "compact-transcript-summary";
 
 const BLINK_INTERVAL_MS = 400;
 const COMMENTARY_RAIL_WIDTH = 2;
+const RESULT_PREVIEW_CAP = 500;
+const RESULT_ERROR_PREVIEW_CAP = 2000;
+const SMALL_RESULT_CHARS = 40;
+const FULL_RESULT_DIR = "compact-transcript-full";
 
 type SummaryStyle = "plain" | "quote" | "off";
 
@@ -81,6 +85,15 @@ type ToolInfo = {
 	burstDurationMs?: number;
 	diffStats?: DiffStats;
 	result?: string;
+	resultChars?: number;
+	resultLines?: number;
+	resultTruncated?: boolean;
+	resultRawText?: string;
+	resultFullPath?: string;
+	resultFileFor?: string;
+	previewFullText?: string;
+	previewFullPath?: string;
+	previewFileFor?: string;
 	isError?: boolean;
 	invalidate?: () => void;
 };
@@ -131,7 +144,9 @@ type RuntimeState = {
 	currentTheme?: Theme;
 	thinkingHidden: boolean;
 	currentThoughtHeading?: string;
+	currentThoughtChars?: number;
 	thoughtAnchorId?: string;
+	sessionId?: string;
 };
 
 const DEFAULT_CONFIG: CompactTranscriptConfig = {
@@ -274,6 +289,12 @@ function safeJson(value: unknown): string {
 	}
 }
 
+function formatCharCount(count: number): string {
+	if (count < 1000) return `${count} chars`;
+	const k = (count / 1000).toFixed(1).replace(/\.0$/, "");
+	return `${k}k chars`;
+}
+
 // Sub-second durations render as "" so fast tools stay clutter-free.
 function formatDuration(ms: number): string {
 	if (!Number.isFinite(ms) || ms < 1000) return "";
@@ -305,6 +326,8 @@ const PATH_ARG_KEYS = new Set(["path", "file_path", "filePath", "file"]);
 
 function previewFor(name: string, args: any): string {
 	switch (name) {
+		case "ask_user_question":
+			return askQuestionPreview(args);
 		case "bash":
 			return `$ ${oneLine(args?.command || "...")}`;
 		case "read": {
@@ -348,6 +371,34 @@ function previewFor(name: string, args: any): string {
 			return `${name} ${safeJson(args ?? {})}`;
 		}
 	}
+}
+
+function askQuestions(args: any): any[] {
+	if (Array.isArray(args?.questions)) return args.questions.filter((q: any) => q && typeof q === "object");
+	if (args?.question !== undefined) return [{ question: args.question, header: args.header }];
+	return [];
+}
+
+function askQuestionPreview(args: any): string {
+	const questions = askQuestions(args);
+	const first = questions[0];
+	if (!first) return "ask_user_question";
+	const header = oneLine(first.header);
+	const question = oneLine(first.question);
+	const summary = [header ? `[${header}]` : "", question].filter(Boolean).join(" ");
+	const count = questions.length > 1 ? ` (${questions.length} questions)` : "";
+	return `ask_user_question ${summary || "(empty question)"}${count}`;
+}
+
+function askQuestionFullText(args: any): string {
+	const questions = askQuestions(args);
+	return questions
+		.map((q: any) => {
+			const header = typeof q.header === "string" ? q.header.trim() : "";
+			const question = typeof q.question === "string" ? q.question.trim() : "";
+			return `${header ? `[${header}] ` : ""}${question}`;
+		})
+		.join("\n");
 }
 
 function lineCount(text: string): number {
@@ -411,15 +462,100 @@ function isWriteTool(name: string): boolean {
 	return name.split(".").pop() === "write";
 }
 
-function resultPreview(result: any, isPartial = false): string {
-	const text = Array.isArray(result?.content)
+function resultTextFrom(result: any): string | undefined {
+	return Array.isArray(result?.content)
 		? result.content.find((c: any) => c?.type === "text" && typeof c.text === "string")?.text
 		: undefined;
-	if (!text) return isPartial ? "running" : "";
-	const lines = String(text).trim().split("\n").filter(Boolean);
-	if (lines.length === 0) return isPartial ? "running" : "";
-	if (lines.length === 1) return lines[0];
-	return `${lines.length} lines`;
+}
+
+function truncateChars(text: string, cap: number): { text: string; truncated: boolean; chars: number } {
+	const chars = Array.from(text);
+	if (chars.length <= cap) return { text, truncated: false, chars: chars.length };
+	return {
+		text: chars.slice(0, Math.max(0, cap - 1)).join("") + "…",
+		truncated: true,
+		chars: chars.length,
+	};
+}
+
+function buildResultDisplay(rawText: string, failed: boolean, isPartial: boolean) {
+	const trimmed = rawText.trim();
+	if (!trimmed) return isPartial ? { preview: "running", chars: 0, lines: 0, truncated: false } : undefined;
+	const lines = trimmed.split("\n").filter(Boolean);
+	const chars = Array.from(trimmed).length;
+	const cap = failed ? RESULT_ERROR_PREVIEW_CAP : RESULT_PREVIEW_CAP;
+	if (lines.length > 1 && chars <= cap) {
+		return { preview: `${lines.length} lines`, chars, lines: lines.length, truncated: false };
+	}
+	const source = lines.length > 1 ? oneLine(trimmed) : lines[0];
+	const cut = truncateChars(source, cap);
+	const truncated = cut.truncated || (lines.length > 1 && chars > cap);
+	return { preview: cut.text, chars, lines: lines.length, truncated };
+}
+
+function safeFileSegment(value: string): string {
+	const cleaned = String(value)
+		.replace(/[^a-zA-Z0-9._-]+/g, "_")
+		.replace(/^_+|_+$/g, "")
+		.slice(0, 64);
+	return cleaned || "unknown";
+}
+
+function writeFullTextFile(info: ToolInfo, text: string, suffix = ""): string | undefined {
+	try {
+		const dir = join(getAgentDir(), FULL_RESULT_DIR);
+		mkdirSync(dir, { recursive: true });
+		const session = safeFileSegment(state.sessionId ?? "session");
+		const tool = safeFileSegment(info.id);
+		const path = join(dir, `${session}-${tool}${suffix}.txt`);
+		writeFileSync(path, text, "utf8");
+		return path;
+	} catch {
+		return undefined;
+	}
+}
+
+function applyAskPreview(info: ToolInfo) {
+	if (info.name !== "ask_user_question") {
+		info.previewFullText = undefined;
+		info.previewFullPath = undefined;
+		info.previewFileFor = undefined;
+		return;
+	}
+	const cut = truncateChars(info.preview, RESULT_PREVIEW_CAP);
+	info.preview = cut.text;
+	info.previewFullText = cut.truncated ? askQuestionFullText(info.args) : undefined;
+}
+
+function ensurePreviewFile(info: ToolInfo) {
+	if (!info.previewFullText) {
+		info.previewFullPath = undefined;
+		info.previewFileFor = undefined;
+		return;
+	}
+	if (info.previewFileFor === info.previewFullText) return;
+	info.previewFileFor = info.previewFullText;
+	info.previewFullPath = writeFullTextFile(info, info.previewFullText, "-question");
+}
+
+function ensureFullResultFile(info: ToolInfo) {
+	if (!info.resultTruncated || !info.resultRawText) {
+		info.resultFullPath = undefined;
+		info.resultFileFor = undefined;
+		return;
+	}
+	if (info.resultFileFor === info.resultRawText) return;
+	info.resultFileFor = info.resultRawText;
+	info.resultFullPath = writeFullTextFile(info, info.resultRawText);
+}
+
+function resultVolumeText(info: ToolInfo): string {
+	const chars = info.resultChars;
+	if (chars === undefined || chars <= SMALL_RESULT_CHARS) return "";
+	const charsText = formatCharCount(chars);
+	const lines = info.resultLines ?? 1;
+	if (/^\d+ lines?$/.test(info.result ?? "")) return charsText;
+	return lines > 1 ? `${lines} lines · ${charsText}` : charsText;
 }
 
 function resetToolRun() {
@@ -428,6 +564,7 @@ function resetToolRun() {
 	state.hiddenToolIds = new Set();
 	state.runningToolIds = new Set();
 	state.currentThoughtHeading = undefined;
+	state.currentThoughtChars = undefined;
 	state.thoughtAnchorId = undefined;
 	stopBlinkTimer();
 }
@@ -459,10 +596,29 @@ function applyResult(info: ToolInfo, result: any, isError: boolean, isPartial: b
 	const diffStats = isEditTool(info.name) ? diffStatsFromResult(result) : undefined;
 	if (diffStats) info.diffStats = diffStats;
 	else if (isError) info.diffStats = undefined;
-	const suffix = resultPreview(result, isPartial);
-	if (suffix) info.result = suffix;
-	// A final result without text replaces the "running" placeholder.
-	else if (!isPartial) info.result = undefined;
+	const rawText = resultTextFrom(result);
+	const failed = isError || info.isError === true;
+	const display = rawText ? buildResultDisplay(rawText, failed, isPartial) : isPartial ? { preview: "running", chars: 0, lines: 0, truncated: false } : undefined;
+	if (display) {
+		info.result = display.preview;
+		info.resultChars = display.chars;
+		info.resultLines = display.lines;
+		info.resultTruncated = display.truncated;
+		info.resultRawText = display.truncated && rawText ? rawText : undefined;
+		if (!display.truncated) {
+			info.resultFullPath = undefined;
+			info.resultFileFor = undefined;
+		}
+	} else {
+		// A final result without text replaces the "running" placeholder.
+		info.result = undefined;
+		info.resultChars = undefined;
+		info.resultLines = undefined;
+		info.resultTruncated = undefined;
+		info.resultRawText = undefined;
+		info.resultFullPath = undefined;
+		info.resultFileFor = undefined;
+	}
 	if (isError) {
 		info.isError = true;
 		// A failed tool always gets its own visible row, even if a burst had
@@ -536,13 +692,18 @@ function extractThoughtHeading(text: unknown): string {
 	return firstLine ? cleanThoughtHeading(firstLine) : "";
 }
 
-function latestThoughtHeading(message: any): string {
-	if (!Array.isArray(message?.content)) return "";
+function latestThought(message: any): { heading: string; chars: number } | undefined {
+	if (!Array.isArray(message?.content)) return undefined;
 	for (let i = message.content.length - 1; i >= 0; i--) {
 		const content = message.content[i];
-		if (content?.type === "thinking") return extractThoughtHeading(content.thinking);
+		if (content?.type === "thinking" && typeof content.thinking === "string") {
+			return {
+				heading: extractThoughtHeading(content.thinking),
+				chars: Array.from(content.thinking).length,
+			};
+		}
 	}
-	return "";
+	return undefined;
 }
 
 function invalidateToolById(id: string | undefined) {
@@ -560,11 +721,12 @@ function clearCurrentThought() {
 	if (!state.currentThoughtHeading && !state.thoughtAnchorId) return;
 	const previousAnchorId = state.thoughtAnchorId;
 	state.currentThoughtHeading = undefined;
+	state.currentThoughtChars = undefined;
 	state.thoughtAnchorId = undefined;
 	invalidateToolById(previousAnchorId);
 }
 
-function setCurrentThought(heading: string) {
+function setCurrentThought(heading: string, chars: number) {
 	const nextHeading = oneLine(heading);
 	if (!thoughtTickerEnabled() || !nextHeading) {
 		clearCurrentThought();
@@ -573,8 +735,12 @@ function setCurrentThought(heading: string) {
 
 	const previousAnchorId = state.thoughtAnchorId;
 	const nextAnchorId = latestVisibleTool()?.id;
-	const changed = state.currentThoughtHeading !== nextHeading || previousAnchorId !== nextAnchorId;
+	const changed =
+		state.currentThoughtHeading !== nextHeading ||
+		state.currentThoughtChars !== chars ||
+		previousAnchorId !== nextAnchorId;
 	state.currentThoughtHeading = nextHeading;
+	state.currentThoughtChars = chars;
 	state.thoughtAnchorId = nextAnchorId;
 	if (!changed) return;
 
@@ -583,11 +749,11 @@ function setCurrentThought(heading: string) {
 }
 
 function updateCurrentThoughtFromMessage(message: any) {
-	const heading = latestThoughtHeading(message);
+	const thought = latestThought(message);
 	// A new thinking block starts empty; keep showing the previous heading until
 	// the replacement has real text so the ticker does not blink off/on between
 	// tool completion and the next streamed thought.
-	if (heading) setCurrentThought(heading);
+	if (thought?.heading) setCurrentThought(thought.heading, thought.chars);
 }
 
 function anchorCurrentThoughtTo(info: ToolInfo) {
@@ -602,7 +768,9 @@ function currentThoughtLine(toolCallId: string, theme: Theme): string {
 	const renderAnchorId = latestVisibleTool()?.id ?? state.thoughtAnchorId;
 	if (!thoughtTickerEnabled() || renderAnchorId !== toolCallId || !state.currentThoughtHeading) return "";
 	const prefix = "  ↳ ";
-	return theme.fg("dim", prefix) + theme.fg("thinkingText", state.currentThoughtHeading);
+	const chars = state.currentThoughtChars ?? 0;
+	const size = chars > 0 ? theme.fg("dim", `${formatCharCount(chars)} · `) : "";
+	return theme.fg("dim", prefix) + size + theme.fg("thinkingText", state.currentThoughtHeading);
 }
 
 function upsertToolInfo(id: string, name: string, args: any, invalidate?: () => void): ToolInfo {
@@ -614,6 +782,7 @@ function upsertToolInfo(id: string, name: string, args: any, invalidate?: () => 
 	info.name = name;
 	info.args = args;
 	info.preview = previewFor(name, args);
+	applyAskPreview(info);
 	info.writeLines = isWriteTool(name) && typeof args?.content === "string" ? lineCount(args.content) : undefined;
 	if (isEditTool(name) && !info.diffStats) info.diffStats = diffStatsFromArgs(args);
 	if (invalidate) info.invalidate = invalidate;
@@ -725,6 +894,8 @@ function compactToolLine(
 	const info = upsertToolInfo(toolCallId, name, args, invalidate);
 	applyResult(info, result, isError, isPartial);
 	if (info.hidden) return "";
+	ensurePreviewFile(info);
+	ensureFullResultFile(info);
 
 	const isBurst = (info.burstCount ?? 1) > 1;
 	const durationText = formatDuration((isBurst ? (info.burstDurationMs ?? info.durationMs) : info.durationMs) ?? 0);
@@ -734,8 +905,20 @@ function compactToolLine(
 			? formatDiffStats({ additions: info.writeLines, deletions: 0 })
 			: "";
 	const stats = editStats || writeStats;
-	const inner = [info.result ? oneLine(info.result) : "", durationText].filter(Boolean).join(" · ");
-	const status = stats ? ` {${stats}}` : inner ? ` {${inner}}` : info.running ? " {running}" : "";
+	const resultText = info.result ? oneLine(info.result) : "";
+	const innerParts: string[] = [];
+	if (resultText && !(info.running && resultText === "running")) innerParts.push(resultText);
+	if (info.isError) innerParts.push("error");
+	if (resultText && !info.running) {
+		const volume = resultVolumeText(info);
+		if (volume) innerParts.push(volume);
+	}
+	if (info.running) innerParts.push("running");
+	if (info.previewFullPath) innerParts.push(shortenPath(info.previewFullPath));
+	if (info.resultFullPath) innerParts.push(shortenPath(info.resultFullPath));
+	if (durationText) innerParts.push(durationText);
+	const inner = innerParts.join(" · ");
+	const status = stats ? ` {${stats}}` : inner ? ` {${inner}}` : "";
 	const details = `${info.preview}${status}`;
 	const marker = statusMarker(theme, {
 		running: info.running,
@@ -1448,6 +1631,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 	pi.on("session_start", async (event, ctx) => {
 		invalidateSilenceTimer();
 		state.agentActive = false;
+		state.sessionId = silenceSessionId(ctx);
 		restoreConfigFromBranch(ctx);
 		state.silenceConfig = loadSilenceConfig(join(getAgentDir(), "compact-transcript.json"), (message) =>
 			ctx.ui.notify(message, "warning"),

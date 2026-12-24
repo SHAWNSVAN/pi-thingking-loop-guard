@@ -95,7 +95,7 @@ test("a failed call gets its own row and the next call starts a fresh count", as
 		await h.finish("b");
 		const c = await h.start("c", "read", { path: "c.ts" });
 		await h.finish("c");
-		assert.equal(row(a), "◆ read a.ts {ENOENT}", "the failure stays visible");
+		assert.equal(row(a), "◆ read a.ts {ENOENT · error}", "the failure stays visible");
 		assert.deepEqual(lines(b), []);
 		assert.equal(row(c), "◆ 2× read c.ts {ok}", "the count restarts after the failure");
 	} finally {
@@ -116,7 +116,7 @@ test("calls before a failure in the same burst stay visible", async () => {
 		await h.finish("c", failure);
 		assert.deepEqual(lines(a), []);
 		assert.equal(row(b), "◆ 2× read b.ts {ok}", "the calls before the failure keep their burst row");
-		assert.equal(row(c), "◆ read c.ts {ENOENT}");
+		assert.equal(row(c), "◆ read c.ts {ENOENT · error}");
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -202,7 +202,7 @@ test("a failure in history ends the burst like it does live", async () => {
 		const b = h.restore("b", "read", { path: "b.ts" }, failure);
 		const c = h.restore("c", "read", { path: "c.ts" });
 		assert.equal(row(a), "◆ read a.ts {ok}", "the call before the failure keeps its row");
-		assert.equal(row(b), "◆ read b.ts {ENOENT}");
+		assert.equal(row(b), "◆ read b.ts {ENOENT · error}");
 		assert.equal(row(c), "◆ read c.ts {ok}", "the count restarts after the failure");
 	} finally {
 		await h.emit("session_shutdown");
