@@ -1,6 +1,6 @@
 {
   "name": "@shawn-svan/pi-thingking-loop-guard",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "A compact transcript extension for pi: collapsed thinking summaries and one-line tool previews.",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
