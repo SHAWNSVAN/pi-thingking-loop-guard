@@ -676,10 +676,6 @@ function thinkingLines(text: unknown): string[] {
 		.filter((line) => line.length > 0);
 }
 
-function historyThoughtLine(text: unknown, theme: Theme | undefined): string {
-	return paint(theme, "dim", `↳ think · ${thinkingLines(text).length} lines`);
-}
-
 function currentThoughtLines(text: unknown, theme: Theme | undefined): string[] {
 	const lines = thinkingLines(text);
 	if (lines.length === 0) return [];
@@ -1195,13 +1191,36 @@ function patchAssistantMessageComponent() {
 		let hasVisibleText = false;
 		for (let i = 0; i < message.content.length; i++) {
 			const content = message.content[i];
-			if (content?.type === "thinking") {
-				if (i === activeThoughtIndex) {
-					const lines = currentThoughtLines(content.thinking, theme);
-					if (lines.length > 0) addVisibleChild(cachedLines(lines, ellipsis));
-				} else {
-					addVisibleChild(cachedLine(historyThoughtLine(content.thinking, theme), ellipsis));
+			if (content?.type === "thinking" && i === activeThoughtIndex) {
+				const lines = currentThoughtLines(content.thinking, theme);
+				if (lines.length > 0) addVisibleChild(cachedLines(lines, ellipsis));
+			} else if (content?.type === "thinking") {
+				const parts: unknown[] = [content.thinking];
+				let j = i + 1;
+				while (j < message.content.length) {
+					const next = message.content[j];
+					if (next?.type === "thinking" && j !== activeThoughtIndex) {
+						parts.push(next.thinking);
+						j++;
+						continue;
+					}
+					if (next?.type === "text" && !next.text?.trim()) {
+						j++;
+						continue;
+					}
+					break;
 				}
+				const lines = parts.flatMap((text) => thinkingLines(text));
+				if (lines.length > 0 && lines.length <= 3) {
+					addVisibleChild(
+						cachedLines(lines.map((line) => paint(theme, "thinkingText", line)), ellipsis),
+					);
+				} else if (lines.length > 0) {
+					addVisibleChild(
+						cachedLine(paint(theme, "dim", `↳ think · ${lines.length} lines`), ellipsis),
+					);
+				}
+				i = j - 1;
 			} else if (content?.type === "text" && content.text?.trim()) {
 				hasVisibleText = true;
 				addVisibleChild(

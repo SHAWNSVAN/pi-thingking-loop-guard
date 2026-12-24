@@ -13,21 +13,21 @@ function render(component: AssistantMessageComponent): string[] {
 	return lines(component, 80).map((line) => line.trimEnd());
 }
 
-test("hidden thinking renders one placeholder line per block", async () => {
+test("hidden thinking folds longer history and shows short history raw", async () => {
 	const h = harness();
 	await h.startSession();
 	const component = new AssistantMessageComponent(
-		message({ type: "thinking", thinking: "Secret plan\n\nSecond line" }, { type: "text", text: "Here is the answer." }),
+		message({ type: "thinking", thinking: "Secret plan\nSecond line\nThird line\nFourth line" }, { type: "text", text: "Here is the answer." }),
 		true,
 	);
 	const output = render(component).join("\n");
 	assert.match(output, /Here is the answer\./);
-	assert.match(output, /↳ think · 2 lines/);
+	assert.match(output, /↳ think · 4 lines/);
 	assert.doesNotMatch(output, /Secret plan/);
 	assert.doesNotMatch(output, /Thinking/);
 
 	const thinkingOnly = new AssistantMessageComponent(message({ type: "thinking", thinking: "Secret plan" }), true);
-	assert.ok(render(thinkingOnly).some((line) => line.trim() === "↳ think · 1 lines"));
+	assert.ok(render(thinkingOnly).some((line) => line.trim() === "Secret plan"));
 });
 
 test("commentary before tool calls gets the rail; final answers do not", async () => {
