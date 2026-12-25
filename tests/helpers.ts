@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences, type TUI } from "@earendil-works/pi-tui";
+import { type Color, colorToHex, stripTerminalSequences, type TUI } from "@earendil-works/pi-tui";
 import compactTranscript from "../extensions/compact-transcript.ts";
 
 // Wide enough that rows are never truncated in assertions.
@@ -13,13 +13,24 @@ export const plainTheme = {
 	style: (text: string) => text,
 } as Theme;
 
+function colorTag(color: string | Color): string {
+	return typeof color === "string" ? color : colorToHex(color);
+}
+
 /** Wraps styled text as <color>text</color>, so tests can check which theme color was used. */
 export const tagTheme = {
-	fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
+	fg: (color: string | Color, text: string) => `<${colorTag(color)}>${text}</${colorTag(color)}>`,
 	bold: (text: string) => `<b>${text}</b>`,
 	style: (
 		text: string,
-		opts: { fg?: string; dim?: boolean; bold?: boolean; underline?: boolean; italic?: boolean; strikethrough?: boolean } = {},
+		opts: {
+			fg?: string | Color;
+			dim?: boolean;
+			bold?: boolean;
+			underline?: boolean;
+			italic?: boolean;
+			strikethrough?: boolean;
+		} = {},
 	) => {
 		let out = text;
 		if (opts.underline) out = `<u>${out}</u>`;
@@ -27,13 +38,16 @@ export const tagTheme = {
 		if (opts.strikethrough) out = `<s>${out}</s>`;
 		if (opts.dim) out = `<dim>${out}</dim>`;
 		if (opts.bold) out = `<b>${out}</b>`;
-		if (opts.fg) out = `<${opts.fg}>${out}</${opts.fg}>`;
+		if (opts.fg) {
+			const tag = colorTag(opts.fg);
+			out = `<${tag}>${out}</${tag}>`;
+		}
 		return out;
 	},
 } as Theme;
 
 export function stripTags(text: string): string {
-	return text.replace(/<\/?[a-zA-Z]+>/g, "");
+	return text.replace(/<\/?(?:[a-zA-Z]+|#[0-9a-fA-F]{3,8})>/g, "");
 }
 
 type ToolResult = {

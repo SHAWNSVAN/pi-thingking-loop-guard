@@ -180,14 +180,14 @@ test("the status marker shows running, success and failure", async () => {
 		await h.assistantText();
 		const ok = await h.start("ok", "bash", { command: "true" });
 		await h.finish("ok");
-		assert.ok(row(ok).startsWith(" <success>◆ </success><muted><dim>$ true</dim></muted>"), "success: green marker, weak call flow");
+		assert.ok(row(ok).startsWith(" <success>◆ </success><success>$ true</success>"), "success: green marker and call flow");
 		assert.match(row(ok), / <text>\{ok\}<\/text>$/, "results keep normal weight and color");
 		assert.doesNotMatch(row(ok), /<b>/, "results are not bold");
 
 		await h.assistantText();
 		const failed = await h.start("failed", "bash", { command: "false" });
 		await h.finish("failed", { isError: true, content: [{ type: "text", text: "exit 1" }] });
-		assert.ok(row(failed).startsWith(" <error>◆ </error><muted><dim>$ false</dim></muted>"), "failure: red marker, weak call flow");
+		assert.ok(row(failed).startsWith(" <error>◆ </error><error>$ false</error>"), "failure: red marker and call flow");
 		assert.match(row(failed), / <error>\{exit 1 · error\}<\/error>$/, "error results use error color");
 		assert.doesNotMatch(row(failed), /<b>/, "error results are not bold");
 		assert.equal(stripTags(row(failed)), " ◆ $ false {exit 1 · error}");
@@ -196,7 +196,7 @@ test("the status marker shows running, success and failure", async () => {
 	}
 });
 
-test("tool results keep normal weight while call flow stays dim and muted", async () => {
+test("tool results keep normal weight while completed calls use status color", async () => {
 	const h = harness({ theme: tagTheme });
 	await h.startSession();
 	await h.emit("agent_start");
@@ -204,18 +204,18 @@ test("tool results keep normal weight while call flow stays dim and muted", asyn
 		const ok = await h.start("normal-result", "read", { path: "a.ts" });
 		await h.finish("normal-result");
 		const okRow = row(ok);
-		assert.match(okRow, /<muted><dim>read a\.ts<\/dim><\/muted>/);
+		assert.match(okRow, /<success>read a\.ts<\/success>/);
 		assert.match(okRow, / <text>\{ok\}<\/text>$/);
-		assert.doesNotMatch(okRow, /<b>/);
+		assert.doesNotMatch(okRow, /<b>|<muted>|<dim>/);
 		assert.ok(okRow.startsWith(" "), "tool rows honor outputPad indentation");
 
 		await h.assistantText();
 		const failed = await h.start("error-result", "bash", { command: "false" });
 		await h.finish("error-result", { isError: true, content: [{ type: "text", text: "exit 1" }] });
 		const failedRow = row(failed);
-		assert.match(failedRow, /^ <error>◆ <\/error><muted><dim>\$ false<\/dim><\/muted>/);
+		assert.match(failedRow, /^ <error>◆ <\/error><error>\$ false<\/error>/);
 		assert.match(failedRow, / <error>\{exit 1 · error\}<\/error>$/);
-		assert.doesNotMatch(failedRow, /<b>/);
+		assert.doesNotMatch(failedRow, /<b>|<muted>|<dim>/);
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -229,13 +229,18 @@ test("highlightToolActions bolds the tool name or shell command", async () => {
 	try {
 		const bash = await h.start("bash", "bash", { command: "npm test -- --watch" });
 		await h.finish("bash");
-		assert.match(row(bash), /<toolTitle><b>\$ npm<\/b><\/toolTitle>/);
+		assert.match(row(bash), /<success><b>\$ npm<\/b><\/success>/);
 
 		await h.assistantText();
 		const read = await h.start("read", "read", { path: "a.ts" });
 		await h.finish("read");
-		assert.match(row(read), /<toolTitle><b>read<\/b><\/toolTitle>/);
+		assert.match(row(read), /<success><b>read<\/b><\/success>/);
 		assert.equal(stripTags(row(read)), " ◆ read a.ts {ok}");
+
+		await h.assistantText();
+		const failed = await h.start("failed", "bash", { command: "false" });
+		await h.finish("failed", { isError: true, content: [{ type: "text", text: "exit 1" }] });
+		assert.match(row(failed), /<error><b>\$ false<\/b><\/error>/);
 	} finally {
 		h.setBranch([]);
 		await h.emit("session_shutdown");

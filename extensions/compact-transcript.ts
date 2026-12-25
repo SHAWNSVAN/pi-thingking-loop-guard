@@ -6,7 +6,7 @@ import {
 	getMarkdownTheme,
 	ToolExecutionComponent,
 } from "@earendil-works/pi-coding-agent";
-import { type Component, Markdown, MouseRegion, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { type Component, Markdown, MouseRegion, parseColor, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -694,8 +694,24 @@ function paintWeak(theme: Theme | undefined, text: string, bold = false): string
 	return theme.style(text, { fg: "muted", dim: true, ...(bold ? { bold: true } : {}) });
 }
 
+function paintToolCall(
+	theme: Theme | undefined,
+	text: string,
+	color: "success" | "error" | undefined,
+	bold = false,
+): string {
+	if (!text) return "";
+	if (!theme) return text;
+	if (color) return theme.fg(color, bold ? theme.bold(text) : text);
+	return bold ? theme.fg("toolTitle", theme.bold(text)) : paintWeak(theme, text);
+}
+
+const THOUGHT_LABEL_COLOR = parseColor("#262626");
+
 function paintThoughtLabel(theme: Theme | undefined, text: string): string {
-	return paintWeak(theme, text, true);
+	if (!text) return "";
+	if (!theme) return text;
+	return theme.style(text, { fg: THOUGHT_LABEL_COLOR, bold: true });
 }
 
 function thoughtDurationForBlock(block: unknown, index: number): number | undefined {
@@ -984,11 +1000,13 @@ function compactToolLine(
 	const prefix = isBurst ? `${info.burstCount}× ` : "";
 	const status = stats ? ` {${stats}}` : inner ? ` {${inner}}` : "";
 	const plainLine = prefix + oneLine(`${info.preview}${status}`);
+	const hasResult = result != null || !!info.result;
 	const marker = statusMarker(theme, {
 		running: info.running,
 		isError: info.isError,
-		hasResult: result != null || !!info.result,
+		hasResult,
 	});
+	const callColor = info.isError ? "error" : !info.running && hasResult ? "success" : undefined;
 	const resultPlain = status ? oneLine(status) : "";
 	let callPlain = plainLine;
 	if (resultPlain) {
@@ -1004,13 +1022,13 @@ function compactToolLine(
 	const actionEnd = Math.min(actionStart + action.length, callPlain.length);
 	let styledCall: string;
 	if (!state.config.highlightToolActions) {
-		styledCall = paintWeak(theme, callPlain);
+		styledCall = paintToolCall(theme, callPlain, callColor);
 	} else {
 		const actionText = callPlain.slice(actionStart, actionEnd);
 		styledCall =
-			paintWeak(theme, callPlain.slice(0, actionStart)) +
-			theme.fg("toolTitle", theme.bold(actionText)) +
-			paintWeak(theme, callPlain.slice(actionEnd));
+			paintToolCall(theme, callPlain.slice(0, actionStart), callColor) +
+			paintToolCall(theme, actionText, callColor, true) +
+			paintToolCall(theme, callPlain.slice(actionEnd), callColor);
 	}
 	let styledResult = "";
 	if (resultPlain) {

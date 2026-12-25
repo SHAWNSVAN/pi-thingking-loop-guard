@@ -50,7 +50,8 @@ test("adjacent historical thinking blocks merge and short history carries a thin
 	const rendered = nonEmpty(component).map(stripTags);
 	assert.deepEqual(rendered, ["↳ thought · 4 lines", "Visible answer."]);
 	const tagged = lines(component).join("\n");
-	assert.match(tagged, /<muted><b><dim>↳ thought · 4 lines<\/dim><\/b><\/muted>/);
+	assert.match(tagged, /<#262626><b>↳ thought · 4 lines<\/b><\/#262626>/);
+	assert.doesNotMatch(tagged, /<muted>|<dim>/, "thought label uses its real color, not muted dim styling");
 	assert.doesNotMatch(tagged, /<u>/, "thought label is not underlined");
 	assert.doesNotMatch(tagged, /0s/, "history without timing data must not fabricate 0s");
 	assert.doesNotMatch(tagged, /First secret/);
@@ -71,7 +72,8 @@ test("adjacent historical thinking blocks merge and short history carries a thin
 		"Answer.",
 	]);
 	const shortTagged = lines(smallMerged).join("\n");
-	assert.match(shortTagged, /<muted><b><dim>↳ thinking<\/dim><\/b><\/muted>/);
+	assert.match(shortTagged, /<#262626><b>↳ thinking<\/b><\/#262626>/);
+	assert.doesNotMatch(shortTagged, /<muted>|<dim>/, "short thinking label uses its real color, not muted dim styling");
 	assert.match(shortTagged, /<thinkingText>First small<\/thinkingText>/);
 	assert.doesNotMatch(shortTagged, /<u>/, "thinking marker is not underlined");
 
@@ -396,7 +398,7 @@ test("assistant blocks keep one blank line between them and outputPad indentatio
 		assert.equal(rendered[0], "", "blank line before the first visible block");
 		const thoughtIndex = rendered.findIndex((line) => stripTags(line).includes("↳ thought · 4 lines"));
 		assert.ok(thoughtIndex > 0, "thought placeholder is visible");
-		assert.ok(rendered[thoughtIndex].startsWith(" <muted><b><dim>"), "thought line is indented and weak-bold");
+		assert.ok(rendered[thoughtIndex].startsWith(" <#262626><b>"), "thought line is indented and bold in #262626");
 		assert.equal(rendered[thoughtIndex + 1], "", "one blank line between assistant blocks");
 		const textIndex = rendered.findIndex((line) => stripTags(line).includes("Conclusion."));
 		assert.ok(textIndex > thoughtIndex + 1, "answer follows the separator");
