@@ -42,7 +42,7 @@ test("long success and failure results cap previews and save the full text", asy
 		const okPreview = `${"界".repeat(499)}…`;
 		assert.equal(
 			row(ok, 4000),
-			`◆ $ ok {${okPreview} · 800 chars · ${shorten(fullPath("long-ok"))}}`,
+			` ◆ $ ok {${okPreview} · 800 chars · ${shorten(fullPath("long-ok"))}}`,
 			"success preview caps at 500 characters including the ellipsis",
 		);
 		assert.equal(readFileSync(fullPath("long-ok"), "utf8"), successText, "full success text is saved verbatim");
@@ -57,7 +57,7 @@ test("long success and failure results cap previews and save the full text", asy
 		const failPreview = `${"界".repeat(1999)}…`;
 		assert.equal(
 			row(failed, 5000),
-			`◆ $ fail {${failPreview} · error · 3k chars · ${shorten(fullPath("long-fail"))}}`,
+			` ◆ $ fail {${failPreview} · error · 3k chars · ${shorten(fullPath("long-fail"))}}`,
 			"failure preview caps at 2000 characters including the ellipsis",
 		);
 		assert.equal(readFileSync(fullPath("long-fail"), "utf8"), failureText, "full failure text is saved verbatim");
@@ -71,7 +71,7 @@ test("long success and failure results cap previews and save the full text", asy
 		});
 		assert.equal(
 			row(medium, 4000),
-			`◆ $ mid {${mediumFailure} · error · 800 chars}`,
+			` ◆ $ mid {${mediumFailure} · error · 800 chars}`,
 			"failures expose up to 2000 characters without truncation",
 		);
 		assert.equal(existsSync(fullPath("mid-fail")), false, "untruncated failure writes no file");
@@ -88,13 +88,13 @@ test("short results show status without a full-text file or volume noise", async
 	try {
 		const single = await h.start("short-single", "bash", { command: "pwd" });
 		await h.finish("short-single", { content: [{ type: "text", text: "/home/me" }] });
-		assert.equal(row(single), "◆ $ pwd {/home/me}");
+		assert.equal(row(single), " ◆ $ pwd {/home/me}");
 		assert.equal(existsSync(fullDir), false, "short single-line result writes nothing");
 
 		await h.assistantText();
 		const multi = await h.start("short-multi", "bash", { command: "ls" });
 		await h.finish("short-multi", { content: [{ type: "text", text: "a\nb\n\nc\n" }] });
-		assert.equal(row(multi), "◆ $ ls {3 lines}");
+		assert.equal(row(multi), " ◆ $ ls {3 lines}");
 		assert.equal(existsSync(fullDir), false, "short multi-line result writes nothing");
 	} finally {
 		await h.emit("session_shutdown");
@@ -115,7 +115,7 @@ test("a full-text write failure degrades silently without a path", async () => {
 		await h.finish("blocked", { content: [{ type: "text", text }] });
 		assert.equal(
 			row(component),
-			`◆ $ blocked {${"X".repeat(499)}… · 800 chars}`,
+			` ◆ $ blocked {${"X".repeat(499)}… · 800 chars}`,
 			"truncated preview still renders and no path appears",
 		);
 		assert.equal(row(component).includes("compact-transcript-full"), false);
@@ -136,7 +136,7 @@ test("volumes show line and character counts and truncated multi-line text", asy
 		await h.finish("vol-multi", {
 			content: [{ type: "text", text: `${"a".repeat(20)}\n${"b".repeat(20)}` }],
 		});
-		assert.equal(row(multiline), "◆ $ stats {2 lines · 41 chars}");
+		assert.equal(row(multiline), " ◆ $ stats {2 lines · 41 chars}");
 
 		await h.assistantText();
 		const twelveLines = Array.from({ length: 12 }, () => "x".repeat(100)).join("\n");
@@ -170,7 +170,7 @@ test("ask_user_question previews questions instead of raw JSON and caps long tex
 		});
 		await h.finish("ask-single");
 		const singleRow = row(single);
-		assert.equal(singleRow, "◆ ask_user_question [Auth] Which auth method? {ok}");
+		assert.equal(singleRow, " ◆ ask_user_question [Auth] Which auth method? {ok}");
 		assert.equal(singleRow.includes('"'), false, "no JSON leaks into the collapsed row");
 		assert.equal(singleRow.includes("options"), false);
 
@@ -182,7 +182,7 @@ test("ask_user_question previews questions instead of raw JSON and caps long tex
 			],
 		});
 		await h.finish("ask-multi");
-		assert.equal(row(multi), "◆ ask_user_question [Scope] First question? (2 questions) {ok}");
+		assert.equal(row(multi), " ◆ ask_user_question [Scope] First question? (2 questions) {ok}");
 
 		await h.assistantText();
 		const longQuestion = "Q".repeat(700);
@@ -195,7 +195,7 @@ test("ask_user_question previews questions instead of raw JSON and caps long tex
 		const path = fullPath("ask-long", "-question");
 		assert.equal(
 			row(long),
-			`◆ ${expectedPreview} {ok · ${shorten(path)}}`,
+			` ◆ ${expectedPreview} {ok · ${shorten(path)}}`,
 			"long question preview caps at 500 characters and shows the full-text path",
 		);
 		assert.equal(readFileSync(path, "utf8"), `[Long] ${longQuestion}`, "full question is saved");

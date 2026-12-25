@@ -141,13 +141,13 @@ test("toggling re-renders rows already on screen", async () => {
 	try {
 		const tool = await h.start("a", "read", { path: "a.ts" });
 		await h.finish("a");
-		assert.equal(row(tool), "◆ read a.ts {ok}");
+		assert.equal(row(tool), " ◆ read a.ts {ok}");
 
 		await h.command("off");
 		assert.ok(lines(tool).length > 1, "turning off switches the existing row to pi's own rendering");
 
 		await h.command("on");
-		assert.equal(row(tool), "◆ read a.ts {ok}", "turning on collapses it again");
+		assert.equal(row(tool), " ◆ read a.ts {ok}", "turning on collapses it again");
 	} finally {
 		await h.command("on");
 		await h.emit("session_shutdown");

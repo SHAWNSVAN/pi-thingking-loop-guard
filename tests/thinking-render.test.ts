@@ -48,9 +48,11 @@ test("adjacent historical thinking blocks merge and short history renders raw", 
 		true,
 	);
 	const rendered = nonEmpty(component).map(stripTags);
-	assert.deepEqual(rendered, ["↳ think · 4 lines", "Visible answer."]);
+	assert.deepEqual(rendered, ["↳ thought · 4 lines", "Visible answer."]);
 	const tagged = lines(component).join("\n");
-	assert.match(tagged, /<dim>↳ think · 4 lines<\/dim>/);
+	assert.match(tagged, /<muted><b><dim>↳ thought · 4 lines<\/dim><\/b><\/muted>/);
+	assert.doesNotMatch(tagged, /<u>/, "thought label is not underlined");
+	assert.doesNotMatch(tagged, /0s/, "history without timing data must not fabricate 0s");
 	assert.doesNotMatch(tagged, /First secret/);
 
 	const smallMerged = new AssistantMessageComponent(
@@ -70,7 +72,7 @@ test("adjacent historical thinking blocks merge and short history renders raw", 
 		),
 		true,
 	);
-	assert.deepEqual(nonEmpty(separated).map(stripTags), ["↳ think · 4 lines"]);
+	assert.deepEqual(nonEmpty(separated).map(stripTags), ["↳ thought · 4 lines"]);
 
 	const thinkingPlusTool = new AssistantMessageComponent(
 		message({ type: "thinking", thinking: "Plan\nnext\nstep" }, toolCall),
@@ -96,7 +98,7 @@ test("visible text between thinking blocks keeps history folds separate", async 
 		),
 		true,
 	);
-	assert.deepEqual(nonEmpty(component), ["↳ think · 4 lines", "Break.", "↳ think · 4 lines"]);
+	assert.deepEqual(nonEmpty(component), ["↳ thought · 4 lines", "Break.", "↳ thought · 4 lines"]);
 });
 
 test("session resume and restored history render historical placeholders", async () => {
@@ -179,7 +181,7 @@ test("thinking_end keeps the current head and tail visible", async () => {
 			"Eta",
 			"Theta",
 		]);
-		assert.doesNotMatch(nonEmpty(component).join("\n"), /↳ think/);
+		assert.doesNotMatch(nonEmpty(component).join("\n"), /↳ thought/);
 		assert.equal(nonEmpty(component).at(-1), "Theta");
 		void msg;
 	} finally {
@@ -330,6 +332,101 @@ test("narrow widths render head, tail, and total without overflowing", async () 
 	}
 });
 
+test("assistant blocks keep one blank line between them and outputPad indentation", async () => {
+	const h = harness({ theme: tagTheme });
+	await h.startSession();
+	try {
+		const component = new AssistantMessageComponent(
+			message(
+				{ type: "thinking", thinking: "one\ntwo\nthree\nfour" },
+				{ type: "text", text: "Conclusion." },
+			),
+			true,
+		);
+		const rendered = lines(component, 80);
+		assert.equal(rendered[0], "", "blank line before the first visible block");
+		const thoughtIndex = rendered.findIndex((line) => stripTags(line).includes("↳ thought · 4 lines"));
+		assert.ok(thoughtIndex > 0, "thought placeholder is visible");
+		assert.ok(rendered[thoughtIndex].startsWith(" <muted><b><dim>"), "thought line is indented and weak-bold");
+		assert.equal(rendered[thoughtIndex + 1], "", "one blank line between assistant blocks");
+		const textIndex = rendered.findIndex((line) => stripTags(line).includes("Conclusion."));
+		assert.ok(textIndex > thoughtIndex + 1, "answer follows the separator");
+		assert.ok(rendered[textIndex].startsWith(" "), "assistant text keeps outputPad indentation");
+		assert.doesNotMatch(rendered.join("\n"), /<u>/);
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
+test("live thinking records its duration for the collapsed line", async () => {
+	const h = harness({ theme: tagTheme });
+	await h.startSession();
+	await h.emit("agent_start");
+	const originalNow = Date.now;
+	let now = 10_000;
+	Date.now = () => now;
+	try {
+		const { component } = assistantStream(h);
+		const startMsg = message({ type: "thinking", thinking: "" });
+		await h.emit("message_update", {
+			assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+			message: startMsg,
+		});
+		component.updateContent(startMsg, true);
+		now = 13_000;
+		const endMsg = message({ type: "thinking", thinking: "one\ntwo\nthree\nfour" });
+		await h.emit("message_update", {
+			assistantMessageEvent: { type: "thinking_end", contentIndex: 0 },
+			message: endMsg,
+		});
+		component.updateContent(endMsg, true);
+		const finalMsg = message(
+			{ type: "thinking", thinking: "one\ntwo\nthree\nfour" },
+			{ type: "text", text: "Conclusion." },
+		);
+		await h.emit("message_update", {
+			assistantMessageEvent: { type: "text_delta", delta: "Conclusion." },
+			message: finalMsg,
+		});
+		component.updateContent(finalMsg, true);
+		assert.equal(nonEmpty(component).map(stripTags)[0], "↳ thought · 3s · 4 lines");
+	} finally {
+		Date.now = originalNow;
+		await h.emit("session_shutdown");
+	}
+});
+
+test("clicking a thought placeholder expands and collapses it", async () => {
+	const h = harness();
+	await h.startSession();
+	try {
+		const component = new AssistantMessageComponent(
+			message(
+				{ type: "thinking", thinking: "one\ntwo\nthree\nfour" },
+				{ type: "text", text: "Conclusion." },
+			),
+			true,
+		);
+		const findRegion = () =>
+			(Reflect.get(component, "contentContainer") as { children: any[] }).children.find(
+				(child) => child.constructor?.name === "MouseRegion",
+			);
+		const click = (region: any) =>
+			region.handleMouse({ type: "click", button: "left", row: 0, col: 0 });
+		click(findRegion());
+		const expanded = nonEmpty(component).join("\n");
+		assert.match(expanded, /one/);
+		assert.match(expanded, /four/);
+		assert.doesNotMatch(expanded, /↳ thought/);
+		click(findRegion());
+		const collapsed = nonEmpty(component).join("\n");
+		assert.match(collapsed, /↳ thought · 4 lines/);
+		assert.doesNotMatch(collapsed, /three/);
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
 test("hideThinkingBlock false and extension off keep native thinking rendering", async () => {
 	const h = harness();
 	await h.startSession();
@@ -343,7 +440,7 @@ test("hideThinkingBlock false and extension off keep native thinking rendering",
 		);
 		const shownText = nonEmpty(shown).join("\n");
 		assert.match(shownText, /Visible thought body/);
-		assert.doesNotMatch(shownText, /↳ think/);
+		assert.doesNotMatch(shownText, /↳ thought/);
 
 		await h.command("off");
 		const off = new AssistantMessageComponent(
@@ -352,7 +449,7 @@ test("hideThinkingBlock false and extension off keep native thinking rendering",
 		);
 		const offText = nonEmpty(off).join("\n");
 		assert.match(offText, /Thinking/);
-		assert.doesNotMatch(offText, /↳ think/);
+		assert.doesNotMatch(offText, /↳ thought/);
 		assert.doesNotMatch(offText, /Native hidden thought/);
 	} finally {
 		await h.command("on");

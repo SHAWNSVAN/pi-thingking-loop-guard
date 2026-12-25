@@ -22,7 +22,7 @@ test("hidden thinking folds longer history and shows short history raw", async (
 	);
 	const output = render(component).join("\n");
 	assert.match(output, /Here is the answer\./);
-	assert.match(output, /↳ think · 4 lines/);
+	assert.match(output, /↳ thought · 4 lines/);
 	assert.doesNotMatch(output, /Secret plan/);
 	assert.doesNotMatch(output, /Thinking/);
 
@@ -120,8 +120,8 @@ test("assistant text in history splits bursts when thinking is shown", async () 
 		const a = h.restore("a", "read", { path: "a.ts" });
 		new AssistantMessageComponent(message({ type: "text", text: "Now the next file." }), false);
 		const b = h.restore("b", "read", { path: "b.ts" });
-		assert.equal(row(a), "◆ read a.ts {ok}");
-		assert.equal(row(b), "◆ read b.ts {ok}");
+		assert.equal(row(a), " ◆ read a.ts {ok}");
+		assert.equal(row(b), " ◆ read b.ts {ok}");
 	} finally {
 		await h.emit("session_shutdown");
 	}

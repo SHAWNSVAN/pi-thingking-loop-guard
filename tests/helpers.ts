@@ -10,12 +10,26 @@ export const WIDE = 1000;
 export const plainTheme = {
 	fg: (_color: string, text: string) => text,
 	bold: (text: string) => text,
+	style: (text: string) => text,
 } as Theme;
 
 /** Wraps styled text as <color>text</color>, so tests can check which theme color was used. */
 export const tagTheme = {
 	fg: (color: string, text: string) => `<${color}>${text}</${color}>`,
 	bold: (text: string) => `<b>${text}</b>`,
+	style: (
+		text: string,
+		opts: { fg?: string; dim?: boolean; bold?: boolean; underline?: boolean; italic?: boolean; strikethrough?: boolean } = {},
+	) => {
+		let out = text;
+		if (opts.underline) out = `<u>${out}</u>`;
+		if (opts.italic) out = `<i>${out}</i>`;
+		if (opts.strikethrough) out = `<s>${out}</s>`;
+		if (opts.dim) out = `<dim>${out}</dim>`;
+		if (opts.bold) out = `<b>${out}</b>`;
+		if (opts.fg) out = `<${opts.fg}>${out}</${opts.fg}>`;
+		return out;
+	},
 } as Theme;
 
 export function stripTags(text: string): string {

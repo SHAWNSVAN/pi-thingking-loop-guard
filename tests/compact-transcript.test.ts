@@ -10,6 +10,7 @@ test("compact tool rows use render width and recover on resize", async () => {
 	const theme = {
 		fg: (_color: string, text: string) => `\x1b[36m${text}\x1b[39m`,
 		bold: (text: string) => `\x1b[1m${text}\x1b[22m`,
+		style: (text: string) => `\x1b[36m${text}\x1b[39m`,
 	} as Theme;
 	const ctx = { ui: { theme, setStatus() {}, setWorkingMessage() {} } } as unknown as ExtensionContext;
 	compactTranscript({
@@ -25,7 +26,7 @@ test("compact tool rows use render width and recover on resize", async () => {
 		emit("tool_execution_start", { toolCallId: "width-test", toolName: "bash", args });
 		const component = new ToolExecutionComponent("bash", "width-test", args, {}, undefined,
 			{ requestRender() {} } as unknown as TUI, process.cwd());
-		const expected = `◆ $ ${command} {running}`;
+		const expected = ` ◆ $ ${command} {running}`;
 		const checkTool = (width: number) => {
 			const lines = component.render(width);
 			assert.equal(lines.length, 1);
@@ -46,6 +47,7 @@ test("compact tool rows reuse their truncated line until the width changes", asy
 	const theme = {
 		fg: (_color: string, text: string) => `\x1b[36m${text}\x1b[39m`,
 		bold: (text: string) => `\x1b[1m${text}\x1b[22m`,
+		style: (text: string) => `\x1b[36m${text}\x1b[39m`,
 	} as Theme;
 	const ctx = { ui: { theme, setStatus() {}, setWorkingMessage() {} } } as unknown as ExtensionContext;
 	compactTranscript({
@@ -83,7 +85,7 @@ test("compact tool rows reuse their truncated line until the width changes", asy
 test("commentary rail reuses its railed lines until the width changes", async () => {
 	initTheme("dark", false);
 	const handlers = new Map<string, Function>();
-	const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text } as Theme;
+	const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text } as Theme;
 	const ctx = { ui: { theme, setStatus() {}, setWorkingMessage() {} } } as unknown as ExtensionContext;
 	compactTranscript({
 		on: (event: string, handler: Function) => handlers.set(event, handler),
@@ -122,6 +124,7 @@ test("collapsing tool output clears image sources together with image components
 	const theme = {
 		fg: (_color: string, text: string) => text,
 		bold: (text: string) => text,
+		style: (text: string) => text,
 	} as Theme;
 	const ctx = { ui: { theme, setStatus() {}, setWorkingMessage() {} } } as unknown as ExtensionContext;
 	compactTranscript({
@@ -154,7 +157,7 @@ test("collapsing tool output clears image sources together with image components
 test("summaryStyle off hides activity summaries", async () => {
 	const handlers = new Map<string, Function>();
 	const renderers = new Map<string, Function>();
-	const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text } as Theme;
+	const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text } as Theme;
 	let configEntries: unknown[] = [];
 	const ctx = {
 		ui: { theme, setStatus() {}, setWorkingMessage() {} },
@@ -186,7 +189,7 @@ test("summaryStyle off hides activity summaries", async () => {
 function mouseHarness() {
 	initTheme("dark", false);
 	const handlers = new Map<string, Function>();
-	const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text } as Theme;
+	const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text } as Theme;
 	let configEntries: unknown[] = [];
 	const ctx = {
 		ui: { theme, setStatus() {}, setWorkingMessage() {} },

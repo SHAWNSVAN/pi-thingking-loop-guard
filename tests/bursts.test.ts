@@ -18,7 +18,7 @@ test("repeated calls of the same tool coalesce into one counted row", async () =
 		await h.finish("c");
 		assert.deepEqual(lines(a), [], "earlier calls are folded into the burst row");
 		assert.deepEqual(lines(b), []);
-		assert.equal(row(c), "◆ 3× read c.ts {ok}");
+		assert.equal(row(c), " ◆ 3× read c.ts {ok}");
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -37,7 +37,7 @@ test("a burst row shows the combined duration of its calls", async (t) => {
 		const b = await h.start("b", "bash", { command: "make b" });
 		now += 3_000;
 		await h.finish("b");
-		assert.equal(row(b), "◆ 2× $ make b {ok · 5s}");
+		assert.equal(row(b), " ◆ 2× $ make b {ok · 5s}");
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -54,15 +54,15 @@ test("a different tool or visible assistant text starts a new row", async () => 
 		await h.finish("grep");
 		const b = await h.start("b", "read", { path: "b.ts" });
 		await h.finish("b");
-		assert.equal(row(a), "◆ read a.ts {ok}", "a different tool leaves the previous row visible");
-		assert.equal(row(grep), '◆ grep "x" . {ok}');
-		assert.equal(row(b), "◆ read b.ts {ok}");
+		assert.equal(row(a), " ◆ read a.ts {ok}", "a different tool leaves the previous row visible");
+		assert.equal(row(grep), ' ◆ grep "x" . {ok}');
+		assert.equal(row(b), " ◆ read b.ts {ok}");
 
 		await h.assistantText("Now the tests.");
 		const c = await h.start("c", "read", { path: "c.ts" });
 		await h.finish("c");
-		assert.equal(row(b), "◆ read b.ts {ok}", "assistant text ends the burst");
-		assert.equal(row(c), "◆ read c.ts {ok}");
+		assert.equal(row(b), " ◆ read b.ts {ok}", "assistant text ends the burst");
+		assert.equal(row(c), " ◆ read c.ts {ok}");
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -78,7 +78,7 @@ test("whitespace-only assistant text does not split a burst", async () => {
 		await h.assistantText("  \n ");
 		const b = await h.start("b", "read", { path: "b.ts" });
 		await h.finish("b");
-		assert.equal(row(b), "◆ 2× read b.ts {ok}");
+		assert.equal(row(b), " ◆ 2× read b.ts {ok}");
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -95,9 +95,9 @@ test("a failed call gets its own row and the next call starts a fresh count", as
 		await h.finish("b");
 		const c = await h.start("c", "read", { path: "c.ts" });
 		await h.finish("c");
-		assert.equal(row(a), "◆ read a.ts {ENOENT · error}", "the failure stays visible");
+		assert.equal(row(a), " ◆ read a.ts {ENOENT · error}", "the failure stays visible");
 		assert.deepEqual(lines(b), []);
-		assert.equal(row(c), "◆ 2× read c.ts {ok}", "the count restarts after the failure");
+		assert.equal(row(c), " ◆ 2× read c.ts {ok}", "the count restarts after the failure");
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -115,8 +115,8 @@ test("calls before a failure in the same burst stay visible", async () => {
 		const c = await h.start("c", "read", { path: "c.ts" });
 		await h.finish("c", failure);
 		assert.deepEqual(lines(a), []);
-		assert.equal(row(b), "◆ 2× read b.ts {ok}", "the calls before the failure keep their burst row");
-		assert.equal(row(c), "◆ read c.ts {ENOENT · error}");
+		assert.equal(row(b), " ◆ 2× read b.ts {ok}", "the calls before the failure keep their burst row");
+		assert.equal(row(c), " ◆ read c.ts {ENOENT · error}");
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -133,8 +133,8 @@ test("bursts are not grouped while the extension is off", async () => {
 		const b = await h.start("b", "read", { path: "b.ts" });
 		await h.finish("b");
 		await h.command("on");
-		assert.equal(row(a), "◆ read a.ts {ok}", "rows from while it was off stay separate");
-		assert.equal(row(b), "◆ read b.ts {ok}");
+		assert.equal(row(a), " ◆ read a.ts {ok}", "rows from while it was off stay separate");
+		assert.equal(row(b), " ◆ read b.ts {ok}");
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -150,8 +150,8 @@ test("rows rebuilt from history coalesce the same way as live rows", async () =>
 		const grep = h.restore("grep", "grep", { pattern: "x" });
 		assert.deepEqual(lines(a), []);
 		assert.deepEqual(lines(b), []);
-		assert.equal(row(c), "◆ 3× read c.ts {ok}");
-		assert.equal(row(grep), '◆ grep "x" . {ok}');
+		assert.equal(row(c), " ◆ 3× read c.ts {ok}");
+		assert.equal(row(grep), ' ◆ grep "x" . {ok}');
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -168,8 +168,8 @@ test("assistant text in history splits bursts", async () => {
 			true,
 		);
 		const b = h.restore("b", "read", { path: "b.ts" });
-		assert.equal(row(a), "◆ read a.ts {ok}");
-		assert.equal(row(b), "◆ read b.ts {ok}");
+		assert.equal(row(a), " ◆ read a.ts {ok}");
+		assert.equal(row(b), " ◆ read b.ts {ok}");
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -188,7 +188,7 @@ test("starting a new session drops burst counts from the previous one", async ()
 		// /reload or resume rebuilds the transcript from history.
 		await h.startSession("reload");
 		const restored = h.restore("c", "read", { path: "c.ts" });
-		assert.equal(row(restored), "◆ read c.ts {ok}");
+		assert.equal(row(restored), " ◆ read c.ts {ok}");
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -201,9 +201,9 @@ test("a failure in history ends the burst like it does live", async () => {
 		const a = h.restore("a", "read", { path: "a.ts" });
 		const b = h.restore("b", "read", { path: "b.ts" }, failure);
 		const c = h.restore("c", "read", { path: "c.ts" });
-		assert.equal(row(a), "◆ read a.ts {ok}", "the call before the failure keeps its row");
-		assert.equal(row(b), "◆ read b.ts {ENOENT · error}");
-		assert.equal(row(c), "◆ read c.ts {ok}", "the count restarts after the failure");
+		assert.equal(row(a), " ◆ read a.ts {ok}", "the call before the failure keeps its row");
+		assert.equal(row(b), " ◆ read b.ts {ENOENT · error}");
+		assert.equal(row(c), " ◆ read c.ts {ok}", "the count restarts after the failure");
 	} finally {
 		await h.emit("session_shutdown");
 	}

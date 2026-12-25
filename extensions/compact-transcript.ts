@@ -6,7 +6,7 @@ import {
 	getMarkdownTheme,
 	ToolExecutionComponent,
 } from "@earendil-works/pi-coding-agent";
-import { type Component, Markdown, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { type Component, Markdown, MouseRegion, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -144,8 +144,12 @@ type RuntimeState = {
 	currentTheme?: Theme;
 	thinkingHidden: boolean;
 	currentThoughtIndex?: number;
+	thoughtStartedAt: Map<number, number>;
+	thoughtDurations: Map<number, number>;
 	sessionId?: string;
 };
+
+const thoughtDurationByBlock = new WeakMap<object, number>();
 
 const DEFAULT_CONFIG: CompactTranscriptConfig = {
 	enabled: true,
@@ -239,6 +243,8 @@ function getState(): RuntimeState {
 		toolComponents: new Set(),
 		assistantComponents: new Set(),
 		thinkingHidden: true,
+		thoughtStartedAt: new Map(),
+		thoughtDurations: new Map(),
 	};
 	const runtimeState = globalWithState[STATE_KEY]!;
 	// /reload keeps the global object alive; initialize fields added by newer
@@ -250,6 +256,8 @@ function getState(): RuntimeState {
 	runtimeState.reasoningConfig ??= { ...DEFAULT_REASONING_SIGNAL_CONFIG };
 	runtimeState.loopState ??= createLoopguardState();
 	runtimeState.thinkingHidden ??= true;
+	runtimeState.thoughtStartedAt ??= new Map();
+	runtimeState.thoughtDurations ??= new Map();
 	return runtimeState;
 }
 
@@ -301,6 +309,12 @@ function formatDuration(ms: number): string {
 	const minutes = Math.floor(totalSeconds / 60);
 	const seconds = totalSeconds % 60;
 	return seconds ? `${minutes}m${seconds}s` : `${minutes}m`;
+}
+
+function formatThoughtDuration(ms: number): string {
+	if (!Number.isFinite(ms) || ms < 0) return "";
+	if (ms < 1000) return `${Math.round(ms / 100) / 10}s`;
+	return formatDuration(ms);
 }
 
 // Checked in order; earlier keys are more likely to be the argument a human
@@ -562,7 +576,13 @@ function resetToolRun() {
 	state.hiddenToolIds = new Set();
 	state.runningToolIds = new Set();
 	state.currentThoughtIndex = undefined;
+	resetThoughtTimings();
 	stopBlinkTimer();
+}
+
+function resetThoughtTimings() {
+	state.thoughtStartedAt.clear();
+	state.thoughtDurations.clear();
 }
 
 function captureTheme(ctx: ExtensionContext) {
@@ -668,6 +688,56 @@ function paint(theme: Theme | undefined, color: string, text: string): string {
 	return theme ? theme.fg(color, text) : text;
 }
 
+function paintWeak(theme: Theme | undefined, text: string, bold = false): string {
+	if (!text) return "";
+	if (!theme) return text;
+	return theme.style(text, { fg: "muted", dim: true, ...(bold ? { bold: true } : {}) });
+}
+
+function paintThoughtLabel(theme: Theme | undefined, text: string): string {
+	return paintWeak(theme, text, true);
+}
+
+function thoughtDurationForBlock(block: unknown, index: number): number | undefined {
+	if (block && typeof block === "object") {
+		const attached = thoughtDurationByBlock.get(block);
+		if (attached !== undefined) return attached;
+	}
+	const current = state.thoughtDurations.get(index);
+	if (current === undefined) return undefined;
+	if (block && typeof block === "object") thoughtDurationByBlock.set(block, current);
+	return current;
+}
+
+function recordThoughtTiming(message: any, event: any): void {
+	const type = event?.type;
+	if (typeof type !== "string" || !type.startsWith("thinking_")) return;
+	const index = thinkingIndexFromEvent(message, event);
+	if (index < 0) return;
+	const block = Array.isArray(message?.content) ? message.content[index] : undefined;
+	if (type === "thinking_start" || type === "thinking_delta") {
+		if (!state.thoughtStartedAt.has(index)) state.thoughtStartedAt.set(index, Date.now());
+		return;
+	}
+	if (type !== "thinking_end") return;
+	const startedAt = state.thoughtStartedAt.get(index);
+	if (startedAt === undefined) return;
+	const duration = Math.max(0, Date.now() - startedAt);
+	state.thoughtDurations.set(index, duration);
+	if (block && typeof block === "object") thoughtDurationByBlock.set(block, duration);
+	state.thoughtStartedAt.delete(index);
+}
+
+function attachFinalThoughtDurations(message: any): void {
+	if (!Array.isArray(message?.content)) return;
+	message.content.forEach((block: any, index: number) => {
+		if (block?.type !== "thinking" || typeof block !== "object") return;
+		if (thoughtDurationByBlock.has(block)) return;
+		const duration = state.thoughtDurations.get(index);
+		if (duration !== undefined) thoughtDurationByBlock.set(block, duration);
+	});
+}
+
 function thinkingLines(text: unknown): string[] {
 	if (typeof text !== "string") return [];
 	return text
@@ -682,7 +752,7 @@ function currentThoughtLines(text: unknown, theme: Theme | undefined): string[] 
 	if (lines.length <= 6) return lines.map((line) => paint(theme, "thinkingText", line));
 	return [
 		...lines.slice(0, 3).map((line) => paint(theme, "thinkingText", line)),
-		paint(theme, "dim", `… ${lines.length} lines total`),
+		paintWeak(theme, `… ${lines.length} lines total`),
 		...lines.slice(-3).map((line) => paint(theme, "thinkingText", line)),
 	];
 }
@@ -905,46 +975,50 @@ function compactToolLine(
 	if (info.resultFullPath) innerParts.push(shortenPath(info.resultFullPath));
 	if (durationText) innerParts.push(durationText);
 	const inner = innerParts.join(" · ");
+	const prefix = isBurst ? `${info.burstCount}× ` : "";
 	const status = stats ? ` {${stats}}` : inner ? ` {${inner}}` : "";
-	const details = `${info.preview}${status}`;
+	const plainLine = prefix + oneLine(`${info.preview}${status}`);
 	const marker = statusMarker(theme, {
 		running: info.running,
 		isError: info.isError,
 		hasResult: result != null || !!info.result,
 	});
-	const color = info.isError ? "muted" : "dim";
-	const prefix = isBurst ? `${info.burstCount}× ` : "";
-	const plainLine = prefix + oneLine(details);
-	const action = info.name === "bash" ? /^\$\s+\S+/.exec(info.preview)?.[0] ?? "$" : info.name;
-	const actionStart = prefix.length;
-	const actionEnd = Math.min(actionStart + action.length, plainLine.length);
-	const statsMarker = stats ? `{${stats}}` : "";
-	const statsIndex = statsMarker ? plainLine.lastIndexOf(statsMarker) : -1;
-	if (!state.config.highlightToolActions) {
-		if (statsIndex >= 0) {
-			return (
-				marker +
-				theme.fg(color, plainLine.slice(0, statsIndex)) +
-				colorDiffStats(theme, stats) +
-				theme.fg(color, plainLine.slice(statsIndex + statsMarker.length))
-			);
+	const resultPlain = status ? oneLine(status) : "";
+	let callPlain = plainLine;
+	if (resultPlain) {
+		if (plainLine === resultPlain) {
+			callPlain = "";
+		} else {
+			const before = plainLine.slice(0, plainLine.length - resultPlain.length);
+			callPlain = before.endsWith(" ") ? before.slice(0, -1) : before.trimEnd();
 		}
-		return marker + theme.fg(color, plainLine);
 	}
-	const beforeStatsEnd = statsIndex >= 0 ? statsIndex : plainLine.length;
-	return (
-		marker +
-		theme.fg(color, plainLine.slice(0, actionStart)) +
-		theme.fg("toolTitle", theme.bold(plainLine.slice(actionStart, actionEnd))) +
-		theme.fg(color, plainLine.slice(actionEnd, beforeStatsEnd)) +
-		(statsIndex >= 0 ? colorDiffStats(theme, stats) : "") +
-		theme.fg(color, statsIndex >= 0 ? plainLine.slice(statsIndex + statsMarker.length) : "")
-	);
+	const action = info.name === "bash" ? /^\$\s+\S+/.exec(callPlain)?.[0] ?? "$" : info.name;
+	const actionStart = prefix.length;
+	const actionEnd = Math.min(actionStart + action.length, callPlain.length);
+	let styledCall: string;
+	if (!state.config.highlightToolActions) {
+		styledCall = paintWeak(theme, callPlain);
+	} else {
+		const actionText = callPlain.slice(actionStart, actionEnd);
+		styledCall =
+			paintWeak(theme, callPlain.slice(0, actionStart)) +
+			theme.fg("toolTitle", theme.bold(actionText)) +
+			paintWeak(theme, callPlain.slice(actionEnd));
+	}
+	let styledResult = "";
+	if (resultPlain) {
+		const separator = callPlain ? " " : "";
+		if (stats) styledResult = separator + colorDiffStats(theme, stats);
+		else if (info.isError) styledResult = separator + theme.fg("error", resultPlain);
+		else styledResult = separator + theme.fg("text", resultPlain);
+	}
+	return marker + styledCall + styledResult;
 }
 
 // Components that truncate once per width. Every transcript row is rendered on
 // every frame, so re-truncating ANSI-styled text each time adds up.
-function cachedLines(lines: string[], ellipsis: string): Component {
+function cachedLines(lines: string[], ellipsis: string, paddingX = 0): Component {
 	let cachedWidth = -1;
 	let cached: string[] = [];
 	return {
@@ -952,7 +1026,10 @@ function cachedLines(lines: string[], ellipsis: string): Component {
 			if (width !== cachedWidth) {
 				cachedWidth = width;
 				const safeWidth = Math.max(0, width);
-				cached = lines.map((line) => truncateToWidth(line, safeWidth, ellipsis));
+				const pad = Math.max(0, Math.min(safeWidth, Math.floor(paddingX)));
+				const indent = " ".repeat(pad);
+				const contentWidth = Math.max(0, safeWidth - pad);
+				cached = lines.map((line) => indent + truncateToWidth(line, contentWidth, ellipsis));
 			}
 			return cached;
 		},
@@ -962,8 +1039,13 @@ function cachedLines(lines: string[], ellipsis: string): Component {
 	};
 }
 
-function cachedLine(text: string, ellipsis: string): Component {
-	return cachedLines([text], ellipsis);
+function cachedLine(text: string, ellipsis: string, paddingX = 0): Component {
+	return cachedLines([text], ellipsis, paddingX);
+}
+
+function outputPadding(component: any): number {
+	const pad = Number(component?.outputPad);
+	return Number.isFinite(pad) ? Math.max(0, Math.floor(pad)) : 1;
 }
 
 function patchToolExecutionComponent() {
@@ -1039,7 +1121,7 @@ function patchToolExecutionComponent() {
 			return;
 		}
 
-		this.selfRenderContainer.addChild(cachedLine(line, theme.fg("dim", "…")));
+		this.selfRenderContainer.addChild(cachedLine(line, theme.fg("dim", "…"), outputPadding(this)));
 	};
 
 	proto.render = function patchedRender(width: number) {
@@ -1131,7 +1213,10 @@ function frameCommentary(component: any, message: any): void {
 			framed = true;
 		}
 	}
-	if (framed) component.contentContainer.addChild(new Spacer(1));
+	const hasVisibleChild = children.some((child: any) => !(child instanceof Spacer));
+	if ((framed || hasVisibleChild) && !(children[children.length - 1] instanceof Spacer)) {
+		component.contentContainer.addChild(new Spacer(1));
+	}
 }
 
 function patchAssistantMessageComponent() {
@@ -1180,27 +1265,50 @@ function patchAssistantMessageComponent() {
 
 		const theme = state.currentTheme;
 		const ellipsis = paint(theme, "dim", "…");
+		const paddingX = outputPadding(this);
 		let needsSpacer = true;
+		let hasVisibleChild = false;
 		const addVisibleChild = (child: Component) => {
-			if (needsSpacer) {
-				this.contentContainer.addChild(new Spacer(1));
-				needsSpacer = false;
-			}
+			if (needsSpacer) this.contentContainer.addChild(new Spacer(1));
 			this.contentContainer.addChild(child);
+			hasVisibleChild = true;
+			needsSpacer = true;
 		};
+		const addThinkingChild = (child: Component, runIndex: number, hidden: boolean) => {
+			addVisibleChild(
+				new MouseRegion(child, (event: any) => {
+					if (event?.type !== "click" || event?.button !== "left") return undefined;
+					const overrides =
+						this.thinkingVisibilityOverrides ??
+						(this.thinkingVisibilityOverrides = new Map<number, boolean>());
+					overrides.set(runIndex, !hidden);
+					if (this.lastMessage) this.updateContent(this.lastMessage);
+					return { handled: true };
+				}),
+			);
+		};
+		let thinkingRunIndex = 0;
 		let hasVisibleText = false;
 		for (let i = 0; i < message.content.length; i++) {
 			const content = message.content[i];
 			if (content?.type === "thinking" && i === activeThoughtIndex) {
-				const lines = currentThoughtLines(content.thinking, theme);
-				if (lines.length > 0) addVisibleChild(cachedLines(lines, ellipsis));
+				const runIndex = thinkingRunIndex++;
+				const hidden = this.thinkingVisibilityOverrides?.get(runIndex) ?? this.hideThinkingBlock;
+				const lines = hidden
+					? currentThoughtLines(content.thinking, theme)
+					: thinkingLines(content.thinking).map((line) => paint(theme, "thinkingText", line));
+				if (lines.length > 0) addThinkingChild(cachedLines(lines, ellipsis, paddingX), runIndex, hidden);
 			} else if (content?.type === "thinking") {
+				const runIndex = thinkingRunIndex++;
+				const hidden = this.thinkingVisibilityOverrides?.get(runIndex) ?? this.hideThinkingBlock;
 				const parts: unknown[] = [content.thinking];
+				const blockIndices: number[] = [i];
 				let j = i + 1;
 				while (j < message.content.length) {
 					const next = message.content[j];
 					if (next?.type === "thinking" && j !== activeThoughtIndex) {
 						parts.push(next.thinking);
+						blockIndices.push(j);
 						j++;
 						continue;
 					}
@@ -1211,14 +1319,45 @@ function patchAssistantMessageComponent() {
 					break;
 				}
 				const lines = parts.flatMap((text) => thinkingLines(text));
-				if (lines.length > 0 && lines.length <= 3) {
-					addVisibleChild(
-						cachedLines(lines.map((line) => paint(theme, "thinkingText", line)), ellipsis),
-					);
-				} else if (lines.length > 0) {
-					addVisibleChild(
-						cachedLine(paint(theme, "dim", `↳ think · ${lines.length} lines`), ellipsis),
-					);
+				if (lines.length > 0) {
+					if (!hidden) {
+						addThinkingChild(
+							cachedLines(
+								lines.map((line) => paint(theme, "thinkingText", line)),
+								ellipsis,
+								paddingX,
+							),
+							runIndex,
+							hidden,
+						);
+					} else if (lines.length <= 3) {
+						addThinkingChild(
+							cachedLines(
+								lines.map((line) => paint(theme, "thinkingText", line)),
+								ellipsis,
+								paddingX,
+							),
+							runIndex,
+							hidden,
+						);
+					} else {
+						const durations = blockIndices.map((index) =>
+							thoughtDurationForBlock(message.content[index], index),
+						);
+						const totalDuration = durations.every((duration) => duration !== undefined)
+							? durations.reduce((sum, duration) => sum + (duration ?? 0), 0)
+							: undefined;
+						const durationText =
+							totalDuration !== undefined ? formatThoughtDuration(totalDuration) : "";
+						const label = durationText
+							? `↳ thought · ${durationText} · ${lines.length} lines`
+							: `↳ thought · ${lines.length} lines`;
+						addThinkingChild(
+							cachedLine(paintThoughtLabel(theme, label), ellipsis, paddingX),
+							runIndex,
+							hidden,
+						);
+					}
 				}
 				i = j - 1;
 			} else if (content?.type === "text" && content.text?.trim()) {
@@ -1237,7 +1376,7 @@ function patchAssistantMessageComponent() {
 				);
 			}
 		}
-		if (needsSpacer) return;
+		if (!hasVisibleChild) return;
 
 		// Assistant text ends a tool burst. The live path also does this via
 		// message_update events; doing it here too keeps hydrated history from
@@ -1719,11 +1858,15 @@ export default function compactTranscript(pi: ExtensionAPI) {
 	});
 
 	pi.on("message_start", (event, _ctx) => {
+		if (event.message?.role === "assistant") resetThoughtTimings();
 		if (event.message?.role === "assistant" || event.message?.role === "user") clearCurrentThought();
 	});
 
 	pi.on("message_end", (event, ctx) => {
-		if (event.message?.role === "assistant") clearCurrentThought();
+		if (event.message?.role === "assistant") {
+			attachFinalThoughtDurations(event.message);
+			clearCurrentThought();
+		}
 		if (event.message?.role !== "user") return;
 		resetSilenceTimer(pi, ctx);
 	});
@@ -1858,6 +2001,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		captureTheme(ctx);
 		const type = event.assistantMessageEvent?.type;
 		if (typeof type === "string" && type.startsWith("thinking_")) {
+			recordThoughtTiming(event.message, event.assistantMessageEvent);
 			updateCurrentThoughtFromMessage(event.message, event.assistantMessageEvent);
 		}
 		if (typeof type === "string" && type.startsWith("toolcall_")) {
