@@ -36,7 +36,7 @@ async function updateThinking(
 	return msg;
 }
 
-test("adjacent historical thinking blocks merge and short history renders raw", async () => {
+test("adjacent historical thinking blocks merge and short history carries a thinking marker", async () => {
 	const h = harness({ theme: tagTheme });
 	await h.startSession();
 	const component = new AssistantMessageComponent(
@@ -63,7 +63,30 @@ test("adjacent historical thinking blocks merge and short history renders raw", 
 		),
 		true,
 	);
-	assert.deepEqual(nonEmpty(smallMerged).map(stripTags), ["First small", "Second small", "Third small", "Answer."]);
+	assert.deepEqual(nonEmpty(smallMerged).map(stripTags), [
+		"↳ thinking",
+		"First small",
+		"Second small",
+		"Third small",
+		"Answer.",
+	]);
+	const shortTagged = lines(smallMerged).join("\n");
+	assert.match(shortTagged, /<muted><b><dim>↳ thinking<\/dim><\/b><\/muted>/);
+	assert.match(shortTagged, /<thinkingText>First small<\/thinkingText>/);
+	assert.doesNotMatch(shortTagged, /<u>/, "thinking marker is not underlined");
+
+	const mergedWithGap = new AssistantMessageComponent(
+		message(
+			{ type: "thinking", thinking: "A1\nA2" },
+			{ type: "text", text: "   " },
+			{ type: "thinking", thinking: "Short middle" },
+			{ type: "text", text: "" },
+			{ type: "thinking", thinking: "B1\nB2" },
+		),
+		true,
+	);
+	assert.deepEqual(nonEmpty(mergedWithGap).map(stripTags), ["↳ thought · 5 lines"]);
+	assert.doesNotMatch(lines(mergedWithGap).join("\n"), /0s/);
 
 	const separated = new AssistantMessageComponent(
 		message(
@@ -78,13 +101,13 @@ test("adjacent historical thinking blocks merge and short history renders raw", 
 		message({ type: "thinking", thinking: "Plan\nnext\nstep" }, toolCall),
 		true,
 	);
-	assert.deepEqual(nonEmpty(thinkingPlusTool).map(stripTags), ["Plan", "next", "step"]);
+	assert.deepEqual(nonEmpty(thinkingPlusTool).map(stripTags), ["↳ thinking", "Plan", "next", "step"]);
 
 	const thinkingOnly = new AssistantMessageComponent(
 		message({ type: "thinking", thinking: "Only thought" }),
 		true,
 	);
-	assert.deepEqual(nonEmpty(thinkingOnly).map(stripTags), ["Only thought"]);
+	assert.deepEqual(nonEmpty(thinkingOnly).map(stripTags), ["↳ thinking", "Only thought"]);
 });
 
 test("visible text between thinking blocks keeps history folds separate", async () => {
@@ -109,7 +132,7 @@ test("session resume and restored history render historical placeholders", async
 			message({ type: "thinking", thinking: "Stored\nthinking\ntrace" }, { type: "text", text: "Restored answer." }),
 			true,
 		);
-		assert.deepEqual(nonEmpty(restored), ["Stored", "thinking", "trace", "Restored answer."]);
+		assert.deepEqual(nonEmpty(restored), ["↳ thinking", "Stored", "thinking", "trace", "Restored answer."]);
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -164,6 +187,32 @@ test("current thinking over six lines shows head three, total, and tail three", 
 	}
 });
 
+test("adjacent thinking blocks without tool calls merge into one live head/tail entry", async () => {
+	const h = harness();
+	await h.startSession();
+	await h.emit("agent_start");
+	try {
+		const { component } = assistantStream(h);
+		const msg = message(
+			{ type: "thinking", thinking: "A1\nA2\nA3\nA4" },
+			{ type: "text", text: "  " },
+			{ type: "thinking", thinking: "Middle short" },
+			{ type: "text", text: "" },
+			{ type: "thinking", thinking: "C1\nC2\nC3\nC4\nC5" },
+		);
+		await h.emit("message_update", {
+			assistantMessageEvent: { type: "thinking_delta", contentIndex: 4 },
+			message: msg,
+		});
+		component.updateContent(msg, true);
+		const rendered = nonEmpty(component);
+		assert.deepEqual(rendered, ["A1", "A2", "A3", "… 10 lines total", "C3", "C4", "C5"]);
+		assert.doesNotMatch(rendered.join("\n"), /Middle short/);
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
 test("thinking_end keeps the current head and tail visible", async () => {
 	const h = harness();
 	await h.startSession();
@@ -205,7 +254,7 @@ test("visible text starts the boundary that collapses current thinking to histor
 			message: answer,
 		});
 		component.updateContent(answer, true);
-		assert.deepEqual(nonEmpty(component), ["Hidden reasoning", "more reasoning", "Answer body."]);
+		assert.deepEqual(nonEmpty(component), ["↳ thinking", "Hidden reasoning", "more reasoning", "Answer body."]);
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -254,12 +303,12 @@ test("a tool call start converts current thinking to history without a tool anch
 			message: withTool,
 		});
 		component.updateContent(withTool, true);
-		assert.deepEqual(nonEmpty(component), ["Working through options", "second line"]);
+		assert.deepEqual(nonEmpty(component), ["↳ thinking", "Working through options", "second line"]);
 
 		const second = assistantStream(h);
 		await updateThinking(h, second.component, thought);
 		await h.emit("tool_execution_start", { toolCallId: "tool-1", toolName: "bash", args: { command: "ls" } });
-		assert.deepEqual(nonEmpty(second.component), ["Working through options", "second line"]);
+		assert.deepEqual(nonEmpty(second.component), ["↳ thinking", "Working through options", "second line"]);
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -273,17 +322,17 @@ test("new assistant or user messages and agent_end convert current thinking to h
 		const newMessage = assistantStream(h);
 		await updateThinking(h, newMessage.component, "Current before user message");
 		await h.emit("message_start", { message: { role: "user", content: [{ type: "text", text: "Next" }] } });
-		assert.deepEqual(nonEmpty(newMessage.component), ["Current before user message"]);
+		assert.deepEqual(nonEmpty(newMessage.component), ["↳ thinking", "Current before user message"]);
 
 		const nextAssistant = assistantStream(h);
 		await updateThinking(h, nextAssistant.component, "Current before next assistant");
 		await h.emit("message_start", { message: message() });
-		assert.deepEqual(nonEmpty(nextAssistant.component), ["Current before next assistant"]);
+		assert.deepEqual(nonEmpty(nextAssistant.component), ["↳ thinking", "Current before next assistant"]);
 
 		const endRun = assistantStream(h);
 		await updateThinking(h, endRun.component, "Current before agent end");
 		await h.emit("agent_end", { messages: [] });
-		assert.deepEqual(nonEmpty(endRun.component), ["Current before agent end"]);
+		assert.deepEqual(nonEmpty(endRun.component), ["↳ thinking", "Current before agent end"]);
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -297,7 +346,7 @@ test("session_start converts a live current segment to history", async () => {
 		const { component } = assistantStream(h);
 		await updateThinking(h, component, "Live\nthinking");
 		await h.emit("session_start", { reason: "resume" });
-		assert.deepEqual(nonEmpty(component), ["Live", "thinking"]);
+		assert.deepEqual(nonEmpty(component), ["↳ thinking", "Live", "thinking"]);
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -422,6 +471,30 @@ test("clicking a thought placeholder expands and collapses it", async () => {
 		const collapsed = nonEmpty(component).join("\n");
 		assert.match(collapsed, /↳ thought · 4 lines/);
 		assert.doesNotMatch(collapsed, /three/);
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
+test("clicking a short thinking block keeps its thinking marker", async () => {
+	const h = harness();
+	await h.startSession();
+	try {
+		const component = new AssistantMessageComponent(
+			message({ type: "thinking", thinking: "Short one\nShort two" }),
+			true,
+		);
+		const findRegion = () =>
+			(Reflect.get(component, "contentContainer") as { children: any[] }).children.find(
+				(child) => child.constructor?.name === "MouseRegion",
+			);
+		const click = (region: any) =>
+			region.handleMouse({ type: "click", button: "left", row: 0, col: 0 });
+		assert.deepEqual(nonEmpty(component), ["↳ thinking", "Short one", "Short two"]);
+		click(findRegion());
+		assert.deepEqual(nonEmpty(component), ["↳ thinking", "Short one", "Short two"]);
+		click(findRegion());
+		assert.deepEqual(nonEmpty(component), ["↳ thinking", "Short one", "Short two"]);
 	} finally {
 		await h.emit("session_shutdown");
 	}

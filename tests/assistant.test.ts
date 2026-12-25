@@ -13,7 +13,7 @@ function render(component: AssistantMessageComponent): string[] {
 	return lines(component, 80).map((line) => line.trimEnd());
 }
 
-test("hidden thinking folds longer history and shows short history raw", async () => {
+test("hidden thinking folds longer history and marks short history", async () => {
 	const h = harness();
 	await h.startSession();
 	const component = new AssistantMessageComponent(
@@ -27,6 +27,7 @@ test("hidden thinking folds longer history and shows short history raw", async (
 	assert.doesNotMatch(output, /Thinking/);
 
 	const thinkingOnly = new AssistantMessageComponent(message({ type: "thinking", thinking: "Secret plan" }), true);
+	assert.ok(render(thinkingOnly).some((line) => line.trim() === "↳ thinking"));
 	assert.ok(render(thinkingOnly).some((line) => line.trim() === "Secret plan"));
 });
 

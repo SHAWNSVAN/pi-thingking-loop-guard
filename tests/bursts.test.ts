@@ -175,6 +175,146 @@ test("assistant text in history splits bursts", async () => {
 	}
 });
 
+test("thinking blocks separate same-tool bursts across assistant messages", async () => {
+	const h = harness();
+	await h.startSession("resume");
+	try {
+		const rows: Array<[ReturnType<typeof h.restore>, ReturnType<typeof h.restore>]> = [];
+		for (let turn = 1; turn <= 4; turn++) {
+			new AssistantMessageComponent(
+				{
+					role: "assistant",
+					content: [
+						{ type: "thinking", thinking: `Thinking ${turn}` },
+						{ type: "toolCall", id: `a${turn}`, name: "bash", arguments: { command: `echo a${turn}` } },
+						{ type: "toolCall", id: `b${turn}`, name: "bash", arguments: { command: `echo b${turn}` } },
+					],
+				} as any,
+				true,
+			);
+			const first = h.restore(`a${turn}`, "bash", { command: `echo a${turn}` });
+			const second = h.restore(`b${turn}`, "bash", { command: `echo b${turn}` });
+			rows.push([first, second]);
+		}
+		for (let turn = 0; turn < rows.length; turn++) {
+			assert.deepEqual(lines(rows[turn][0]), [], `first call in turn ${turn + 1} folds into its own burst`);
+			assert.equal(
+				row(rows[turn][1]),
+				` ◆ 2× $ echo b${turn + 1} {ok}`,
+				`the thinking block keeps turn ${turn + 1} tools visible`,
+			);
+		}
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
+test("a live thinking update ends the previous tool burst", async () => {
+	const h = harness();
+	await h.startSession();
+	await h.emit("agent_start");
+	try {
+		const a = await h.start("a", "bash", { command: "echo a" });
+		await h.finish("a");
+		await h.emit("message_update", {
+			assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+			message: { role: "assistant", content: [{ type: "thinking", thinking: "Next turn" }] },
+		});
+		const b = await h.start("b", "bash", { command: "echo b" });
+		await h.finish("b");
+		assert.equal(row(a), " ◆ $ echo a {ok}");
+		assert.equal(row(b), " ◆ $ echo b {ok}");
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
+test("live thinking updates keep same-tool bursts from swallowing tools across rounds", async () => {
+	const h = harness();
+	await h.startSession();
+	await h.emit("agent_start");
+	try {
+		const component = new AssistantMessageComponent(undefined, true);
+		const rows: Array<[ReturnType<typeof h.start> extends Promise<infer T> ? T : never, ReturnType<typeof h.start> extends Promise<infer T> ? T : never]> = [];
+		for (let turn = 1; turn <= 3; turn++) {
+			const msg = {
+				role: "assistant",
+				content: [
+					{ type: "thinking", thinking: `Live thought ${turn}` },
+					{ type: "toolCall", id: `a${turn}`, name: "bash", arguments: { command: `echo a${turn}` } },
+					{ type: "toolCall", id: `b${turn}`, name: "bash", arguments: { command: `echo b${turn}` } },
+				],
+			} as any;
+			await h.emit("message_update", {
+				assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+				message: msg,
+			});
+			component.updateContent(msg, true);
+			const first = await h.start(`a${turn}`, "bash", { command: `echo a${turn}` });
+			await h.finish(`a${turn}`);
+			const second = await h.start(`b${turn}`, "bash", { command: `echo b${turn}` });
+			await h.finish(`b${turn}`);
+			rows.push([first, second]);
+		}
+		for (let turn = 0; turn < rows.length; turn++) {
+			assert.deepEqual(lines(rows[turn][0]), [], `first call in turn ${turn + 1} folds into its own burst`);
+			assert.equal(
+				row(rows[turn][1]),
+				` ◆ 2× $ echo b${turn + 1} {ok}`,
+				`the live thinking update keeps turn ${turn + 1} tools visible`,
+			);
+		}
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
+test("reused assistant components reset the thinking peak when messages switch", async () => {
+	const h = harness();
+	await h.startSession();
+	await h.emit("agent_start");
+	try {
+		const component = new AssistantMessageComponent(undefined, true);
+		const firstMsg = {
+			role: "assistant",
+			content: [
+				{ type: "thinking", thinking: "First A" },
+				{ type: "thinking", thinking: "First B" },
+				{ type: "thinking", thinking: "First C" },
+			],
+		} as any;
+		component.updateContent(firstMsg, true);
+		await h.start("a1", "bash", { command: "echo a1" });
+		await h.finish("a1");
+		await h.start("b1", "bash", { command: "echo b1" });
+		await h.finish("b1");
+
+		const secondMsg = {
+			role: "assistant",
+			content: [{ type: "thinking", thinking: "Second A" }],
+		} as any;
+		component.updateContent(secondMsg, true);
+		const a2 = await h.start("a2", "bash", { command: "echo a2" });
+		await h.finish("a2");
+		const b2 = await h.start("b2", "bash", { command: "echo b2" });
+		await h.finish("b2");
+
+		secondMsg.content = [...secondMsg.content, { type: "thinking", thinking: "Second B" }];
+		component.updateContent(secondMsg, true);
+		const a3 = await h.start("a3", "bash", { command: "echo a3" });
+		await h.finish("a3");
+		const b3 = await h.start("b3", "bash", { command: "echo b3" });
+		await h.finish("b3");
+
+		assert.deepEqual(lines(a2), [], "first call after the message switch folds into its own burst");
+		assert.equal(row(b2), " ◆ 2× $ echo b2 {ok}", "the message switch starts a fresh burst");
+		assert.deepEqual(lines(a3), [], "first call after the appended thinking folds into its own burst");
+		assert.equal(row(b3), " ◆ 2× $ echo b3 {ok}", "appended thinking starts a fresh burst");
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
 test("starting a new session drops burst counts from the previous one", async () => {
 	const h = harness();
 	await h.startSession();

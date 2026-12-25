@@ -746,14 +746,20 @@ function thinkingLines(text: unknown): string[] {
 		.filter((line) => line.length > 0);
 }
 
-function currentThoughtLines(text: unknown, theme: Theme | undefined): string[] {
-	const lines = thinkingLines(text);
+function currentThoughtLinesFrom(lines: string[], theme: Theme | undefined): string[] {
 	if (lines.length === 0) return [];
 	if (lines.length <= 6) return lines.map((line) => paint(theme, "thinkingText", line));
 	return [
 		...lines.slice(0, 3).map((line) => paint(theme, "thinkingText", line)),
 		paintWeak(theme, `… ${lines.length} lines total`),
 		...lines.slice(-3).map((line) => paint(theme, "thinkingText", line)),
+	];
+}
+
+function shortThoughtLines(lines: string[], theme: Theme | undefined): string[] {
+	return [
+		paintThoughtLabel(theme, "↳ thinking"),
+		...lines.map((line) => paint(theme, "thinkingText", line)),
 	];
 }
 
@@ -1232,6 +1238,23 @@ function patchAssistantMessageComponent() {
 			resetCurrentThought();
 			return originalUpdateContent.call(this, message, isStreaming);
 		}
+		const thinkingCount = Array.isArray(message?.content)
+			? message.content.filter((c: any) => c?.type === "thinking").length
+			: 0;
+		const seenThinking = this.__compactTranscriptThinkingCount ?? 0;
+		const switchedMessage =
+			thinkingCount > 0 &&
+			this.__compactTranscriptThinkingMessage !== undefined &&
+			this.__compactTranscriptThinkingMessage !== message;
+		if (thinkingCount > seenThinking || switchedMessage) {
+			state.currentBurst = [];
+		}
+		if (thinkingCount > 0) {
+			this.__compactTranscriptThinkingCount = switchedMessage
+				? thinkingCount
+				: Math.max(thinkingCount, seenThinking);
+			this.__compactTranscriptThinkingMessage = message;
+		}
 		if (!this.hideThinkingBlock) {
 			resetCurrentThought();
 			const result = originalUpdateContent.call(this, message, isStreaming);
@@ -1291,22 +1314,15 @@ function patchAssistantMessageComponent() {
 		let hasVisibleText = false;
 		for (let i = 0; i < message.content.length; i++) {
 			const content = message.content[i];
-			if (content?.type === "thinking" && i === activeThoughtIndex) {
+			if (content?.type === "thinking") {
 				const runIndex = thinkingRunIndex++;
 				const hidden = this.thinkingVisibilityOverrides?.get(runIndex) ?? this.hideThinkingBlock;
-				const lines = hidden
-					? currentThoughtLines(content.thinking, theme)
-					: thinkingLines(content.thinking).map((line) => paint(theme, "thinkingText", line));
-				if (lines.length > 0) addThinkingChild(cachedLines(lines, ellipsis, paddingX), runIndex, hidden);
-			} else if (content?.type === "thinking") {
-				const runIndex = thinkingRunIndex++;
-				const hidden = this.thinkingVisibilityOverrides?.get(runIndex) ?? this.hideThinkingBlock;
-				const parts: unknown[] = [content.thinking];
-				const blockIndices: number[] = [i];
-				let j = i + 1;
+				const parts: unknown[] = [];
+				const blockIndices: number[] = [];
+				let j = i;
 				while (j < message.content.length) {
 					const next = message.content[j];
-					if (next?.type === "thinking" && j !== activeThoughtIndex) {
+					if (next?.type === "thinking") {
 						parts.push(next.thinking);
 						blockIndices.push(j);
 						j++;
@@ -1319,24 +1335,26 @@ function patchAssistantMessageComponent() {
 					break;
 				}
 				const lines = parts.flatMap((text) => thinkingLines(text));
+				const active = activeThoughtIndex !== undefined && blockIndices.includes(activeThoughtIndex);
 				if (lines.length > 0) {
-					if (!hidden) {
+					if (active) {
+						const activeLines = hidden
+							? currentThoughtLinesFrom(lines, theme)
+							: lines.map((line) => paint(theme, "thinkingText", line));
+						addThinkingChild(cachedLines(activeLines, ellipsis, paddingX), runIndex, hidden);
+					} else if (!hidden) {
+						const expandedLines =
+							lines.length <= 3
+								? shortThoughtLines(lines, theme)
+								: lines.map((line) => paint(theme, "thinkingText", line));
 						addThinkingChild(
-							cachedLines(
-								lines.map((line) => paint(theme, "thinkingText", line)),
-								ellipsis,
-								paddingX,
-							),
+							cachedLines(expandedLines, ellipsis, paddingX),
 							runIndex,
 							hidden,
 						);
 					} else if (lines.length <= 3) {
 						addThinkingChild(
-							cachedLines(
-								lines.map((line) => paint(theme, "thinkingText", line)),
-								ellipsis,
-								paddingX,
-							),
+							cachedLines(shortThoughtLines(lines, theme), ellipsis, paddingX),
 							runIndex,
 							hidden,
 						);
@@ -2003,6 +2021,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		if (typeof type === "string" && type.startsWith("thinking_")) {
 			recordThoughtTiming(event.message, event.assistantMessageEvent);
 			updateCurrentThoughtFromMessage(event.message, event.assistantMessageEvent);
+			state.currentBurst = [];
 		}
 		if (typeof type === "string" && type.startsWith("toolcall_")) {
 			clearCurrentThought();
