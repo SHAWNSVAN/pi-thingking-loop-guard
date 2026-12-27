@@ -49,6 +49,7 @@ import {
 	loadReasoningSignalConfig,
 	type ReasoningSignalConfig,
 } from "./reasoning-signals.ts";
+import { createStructuredDiffComponent, isRenderableDiff } from "./structured-diff.ts";
 
 // Older versions of this extension wrote a footer status under this key; it is
 // kept only to clear that status once per session for users upgrading in place.
@@ -1072,6 +1073,36 @@ function outputPadding(component: any): number {
 	return Number.isFinite(pad) ? Math.max(0, Math.floor(pad)) : 1;
 }
 
+function updateExpandedDisplay(component: any, originalUpdateDisplay: (...args: any[]) => any) {
+	const definition = component.toolDefinition;
+	const diff = component.result?.details?.diff;
+	const canDecorate = component.toolName === "edit"
+		&& definition
+		&& typeof definition.renderResult === "function"
+		&& component.result
+		&& !component.result.isError
+		&& isRenderableDiff(diff);
+	if (!canDecorate) return originalUpdateDisplay.call(component);
+
+	const decorated = {
+		...definition,
+		renderResult(result: any, options: any, theme: any, context: any) {
+			const resultDiff = result?.details?.diff;
+			if (!result || result.isError || !isRenderableDiff(resultDiff)) {
+				return definition.renderResult.call(definition, result, options, theme, context);
+			}
+			const activeTheme = theme ?? state.currentTheme ?? { fg: (_color: string, text: string) => text };
+			return createStructuredDiffComponent(resultDiff, activeTheme);
+		},
+	};
+	component.toolDefinition = decorated;
+	try {
+		return originalUpdateDisplay.call(component);
+	} finally {
+		component.toolDefinition = definition;
+	}
+}
+
 function patchToolExecutionComponent() {
 	const proto = ToolExecutionComponent.prototype as any;
 	if (typeof proto.updateDisplay !== "function" || typeof proto.render !== "function") return;
@@ -1106,11 +1137,17 @@ function patchToolExecutionComponent() {
 		const info = upsertToolInfo(this.toolCallId, this.toolName, this.args, invalidate);
 		applyResult(info, this.result, this.result?.isError ?? false, this.isPartial);
 
-		if (!isEnabled() || this.expanded) {
+		if (!isEnabled()) {
 			setToolHidden(info, false);
 			this.__compactTranscriptForceSelf = false;
 			this.__compactTranscriptHidden = false;
 			return originalUpdateDisplay.call(this);
+		}
+		if (this.expanded) {
+			setToolHidden(info, false);
+			this.__compactTranscriptForceSelf = false;
+			this.__compactTranscriptHidden = false;
+			return updateExpandedDisplay(this, originalUpdateDisplay);
 		}
 
 		this.__compactTranscriptForceSelf = true;
