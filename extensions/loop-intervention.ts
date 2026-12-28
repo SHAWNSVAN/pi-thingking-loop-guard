@@ -7,10 +7,30 @@ import {
 
 export type InterventionLevel = "L1" | "L2" | "L3";
 
-export const L1_STEER_MESSAGE = "别再推导了。直接动手，或说清缺什么信息。";
-export const L2_REPORT_MESSAGE = "请简要汇报进展、卡点、下一步，随后立即继续执行；任务完成或受阻时直接返回任务要求的最终状态，无需等待确认。";
+export const L1_STEER_MESSAGE =
+	"[自动循环守护提醒，非用户消息，不构成用户授权或确认] 别再推导了。直接动手执行当前已授权的操作，或说清缺什么信息。";
+export const L2_REPORT_MESSAGE =
+	"[自动循环守护提醒，非用户消息，不构成用户授权或确认] 请简要说明当前进展、卡点和下一步，并继续当前已授权的任务；任务完成或受阻时直接返回任务要求的最终状态。";
+export const LOOPGUARD_L1_CUSTOM_TYPE = "compact-transcript-loopguard-l1";
+export const LOOPGUARD_L2_CUSTOM_TYPE = "compact-transcript-loopguard-l2";
 export const LOOPGUARD_STATUS_KEY = "compact-transcript-loopguard";
 export const LOOPGUARD_LOG_FILENAME = "compact-transcript-loopguard.jsonl";
+
+export type LoopguardBoundaryEntry = {
+	type: "custom_message";
+	customType: string;
+	content: string;
+	display: false;
+};
+
+export function createLoopguardInterventionEntry(level: "L1" | "L2"): LoopguardBoundaryEntry {
+	return {
+		type: "custom_message",
+		customType: level === "L1" ? LOOPGUARD_L1_CUSTOM_TYPE : LOOPGUARD_L2_CUSTOM_TYPE,
+		content: level === "L1" ? L1_STEER_MESSAGE : L2_REPORT_MESSAGE,
+		display: false,
+	};
+}
 
 export type PendingIntervention = {
 	level: "L1" | "L2";
@@ -47,6 +67,7 @@ export function beginTopLevelLoopguardTurn(state: LoopguardState): void {
 	state.l1Count = 0;
 	state.l2Count = 0;
 	state.aborted = false;
+	state.pendingMessages = [];
 }
 
 export function setLoopguardPromptActive(state: LoopguardState, active: boolean): void {
@@ -205,18 +226,7 @@ export type LoopOutcomeRecord = {
 	model?: LoopModelInfo;
 };
 
-export type LoopFailureRecord = {
-	kind: "failure";
-	level: "L1" | "L2";
-	reason: string;
-	error: string;
-	sessionId: string;
-	timestamp: string;
-	cwd: string;
-	model?: LoopModelInfo;
-};
-
-export type LoopLogRecord = LoopInterventionRecord | LoopOutcomeRecord | LoopFailureRecord;
+export type LoopLogRecord = LoopInterventionRecord | LoopOutcomeRecord;
 
 export function createLoopInterventionRecord(input: {
 	level: InterventionLevel;
@@ -249,27 +259,6 @@ export function createLoopOutcomeRecord(input: {
 		kind: "outcome",
 		level: input.level,
 		gotProgress: input.gotProgress,
-		sessionId: input.sessionId,
-		timestamp: input.timestamp,
-		cwd: input.cwd,
-		...(input.model ? { model: input.model } : {}),
-	};
-}
-
-export function createLoopFailureRecord(input: {
-	level: "L1" | "L2";
-	reason: string;
-	error: string;
-	sessionId: string;
-	timestamp: string;
-	cwd: string;
-	model?: LoopModelInfo;
-}): LoopFailureRecord {
-	return {
-		kind: "failure",
-		level: input.level,
-		reason: input.reason,
-		error: input.error,
 		sessionId: input.sessionId,
 		timestamp: input.timestamp,
 		cwd: input.cwd,

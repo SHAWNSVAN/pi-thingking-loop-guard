@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	beginTopLevelLoopguardTurn,
+	createLoopguardInterventionEntry,
 	createLoopguardState,
 	flushQueuedInterventions,
 	L1_STEER_MESSAGE,
 	L2_REPORT_MESSAGE,
+	LOOPGUARD_L1_CUSTOM_TYPE,
+	LOOPGUARD_L2_CUSTOM_TYPE,
 	LOOPGUARD_STATUS_KEY,
 	markInterventionDelivered,
 	processLoopguardStep,
@@ -90,8 +93,10 @@ async function start(userConfig: unknown = { silenceReminder: { enabled: false }
 	return h;
 }
 
+const boundaryHistory = new WeakMap<object, any[]>();
+
 async function emitStep(h: ReturnType<typeof harness>, content: unknown, extra: Record<string, unknown> = {}) {
-	return h.emit("turn_end", {
+	const result = await h.emit("turn_end", {
 		type: "turn_end",
 		outcome: "completed",
 		message: {
@@ -102,16 +107,60 @@ async function emitStep(h: ReturnType<typeof harness>, content: unknown, extra: 
 			...extra,
 		},
 	});
+	const history = boundaryHistory.get(h) ?? [];
+	history.push(result);
+	boundaryHistory.set(h, history);
+	return result;
+}
+
+function boundaryEntriesOfType(h: ReturnType<typeof harness>, customType: string) {
+	return (boundaryHistory.get(h) ?? [])
+		.flatMap((result) => (Array.isArray(result?.entries) ? result.entries : []))
+		.filter((entry: any) => entry?.customType === customType);
+}
+
+function l1Entries(h: ReturnType<typeof harness>) {
+	return boundaryEntriesOfType(h, LOOPGUARD_L1_CUSTOM_TYPE);
+}
+
+function l2Entries(h: ReturnType<typeof harness>) {
+	return boundaryEntriesOfType(h, LOOPGUARD_L2_CUSTOM_TYPE);
+}
+
+function entriesOfType(result: any, customType: string) {
+	return (Array.isArray(result?.entries) ? result.entries : []).filter(
+		(entry: any) => entry?.customType === customType,
+	);
 }
 
 const thinkingContent = (text: string) => [{ type: "thinking", thinking: text }];
 const visibleContent = (text: string) => [{ type: "text", text }];
 
-test("intervention messages ask for a brief report then continued work or a terminal state", () => {
-	for (const message of [L1_STEER_MESSAGE, L2_REPORT_MESSAGE]) assert.ok(!message.startsWith("停"));
-	assert.match(L2_REPORT_MESSAGE, /继续执行/);
+test("intervention messages are explicit non-user reminders and entries are hidden custom messages", () => {
+	for (const message of [L1_STEER_MESSAGE, L2_REPORT_MESSAGE]) {
+		assert.ok(!message.startsWith("停"));
+		assert.ok(message.startsWith("[自动循环守护提醒，非用户消息，不构成用户授权或确认]"));
+		assert.ok(!message.includes("无需等待确认"));
+	}
+	assert.match(L1_STEER_MESSAGE, /直接动手/);
+	assert.match(L1_STEER_MESSAGE, /缺什么信息/);
+	assert.match(L2_REPORT_MESSAGE, /进展/);
+	assert.match(L2_REPORT_MESSAGE, /卡点/);
+	assert.match(L2_REPORT_MESSAGE, /下一步/);
+	assert.match(L2_REPORT_MESSAGE, /已授权/);
 	assert.match(L2_REPORT_MESSAGE, /最终状态/);
-	assert.match(L2_REPORT_MESSAGE, /无需等待确认/);
+	assert.deepEqual(createLoopguardInterventionEntry("L1"), {
+		type: "custom_message",
+		customType: LOOPGUARD_L1_CUSTOM_TYPE,
+		content: L1_STEER_MESSAGE,
+		display: false,
+	});
+	assert.deepEqual(createLoopguardInterventionEntry("L2"), {
+		type: "custom_message",
+		customType: LOOPGUARD_L2_CUSTOM_TYPE,
+		content: L2_REPORT_MESSAGE,
+		display: false,
+	});
 });
 
 test("pure state machine escalates L1 to L2 to L3 and enforces per-turn caps", () => {
@@ -241,6 +290,9 @@ test("interventions queue while a UI prompt is active and flush on prompt end", 
 	assert.deepEqual(flushQueuedInterventions(state), [{ level: "L1", reason: "reasoning-only" }]);
 	assert.equal(state.pendingMessages.length, 0);
 	flushQueuedInterventions(state);
+	state.pendingMessages.push({ level: "L2", reason: "stale" });
+	beginTopLevelLoopguardTurn(state);
+	assert.equal(state.pendingMessages.length, 0, "new top-level turn discards stale queued interventions");
 	markInterventionDelivered(state, "L1");
 	const outcome = processLoopguardStep(state, step(longReasoning("Queued outcome")), config);
 	assert.deepEqual(outcome.outcomes, [{ level: "L1", gotProgress: false }]);
@@ -269,9 +321,10 @@ test("hard-signal-shaped thinking with text or a tool call is progress end-to-en
 		await emitStep(h, thinkingContent(longReasoning("After progress 1")));
 		await emitStep(h, thinkingContent(longReasoning("After progress 2")));
 		assert.equal(h.sentUserMessages.length, 0, "progress cleared the soft stall counter");
-		await emitStep(h, thinkingContent(longReasoning("After progress 3")));
-		assert.equal(h.sentUserMessages.length, 1);
-		assert.equal(h.sentUserMessages[0].content, L1_STEER_MESSAGE);
+		const l1Boundary = await emitStep(h, thinkingContent(longReasoning("After progress 3")));
+		assert.equal(l1Boundary?.continue, true);
+		assert.deepEqual(entriesOfType(l1Boundary, LOOPGUARD_L1_CUSTOM_TYPE), [createLoopguardInterventionEntry("L1")]);
+		assert.equal(h.sentUserMessages.length, 0, "loopguard interventions use hidden boundaries, not user messages");
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -293,12 +346,13 @@ test("hard signal detection is applied at the completed step", async () => {
 		assert.equal(h.sentUserMessages.length, 0, "resolved prefix is not confirmed");
 		assert.equal(h.aborts, 0);
 
-		await emitStep(h, thinkingContent(cycle));
-		assert.equal(h.sentUserMessages.length, 1);
-		assert.equal(h.sentUserMessages[0].content, L2_REPORT_MESSAGE);
-		assert.equal(h.sentUserMessages[0].options.deliverAs, "steer");
+		const l2Boundary = await emitStep(h, thinkingContent(cycle));
+		assert.equal(l2Boundary?.continue, true);
+		assert.deepEqual(entriesOfType(l2Boundary, LOOPGUARD_L2_CUSTOM_TYPE), [createLoopguardInterventionEntry("L2")]);
+		assert.equal(h.sentUserMessages.length, 0, "L2 report is a hidden boundary, not a user message");
 
-		await emitStep(h, thinkingContent(cycle));
+		const abortBoundary = await emitStep(h, thinkingContent(cycle));
+		assert.equal(abortBoundary, undefined, "L3 abort returns no boundary");
 		assert.equal(h.aborts, 1);
 		assert.ok(
 			h.statuses.some(
@@ -322,21 +376,27 @@ test("hard signal detection is applied at the completed step", async () => {
 	}
 });
 
-test("queued L1 waits for extension prompt end, then sends and logs progress after L1", async () => {
+test("queued L1 waits for the next non-prompt turn_end, then delivers hidden boundary and logs progress", async () => {
 	const h = await start();
 	try {
 		await h.emit("agent_start");
 		await h.emit("ui_prompt_start", { type: "ui_prompt_start", reason: "ui_prompt", kind: "custom" });
 		for (let i = 0; i < 3; i++) await emitStep(h, thinkingContent(longReasoning(`Prompt ${i}`)));
 		assert.equal(h.sentUserMessages.length, 0, "queued while prompt is active");
+		assert.equal(l1Entries(h).length, 0, "queued intervention is not delivered during prompt");
 		assert.equal(readLog().filter((record) => record.kind === "intervention").length, 0);
 
 		await h.emit("ui_prompt_end", { type: "ui_prompt_end", reason: "ui_prompt", kind: "custom" });
-		assert.equal(h.sentUserMessages.length, 1);
-		assert.deepEqual(h.sentUserMessages[0], {
-			content: L1_STEER_MESSAGE,
-			options: { deliverAs: "steer" },
-		});
+		assert.equal(h.sentUserMessages.length, 0, "prompt end does not send user messages");
+		assert.equal(l1Entries(h).length, 0, "prompt end does not flush hidden boundaries");
+		assert.equal(readLog().filter((record) => record.kind === "intervention").length, 0);
+
+		const queuedBoundary = await emitStep(h, thinkingContent("Short follow-up."));
+		assert.equal(queuedBoundary?.continue, true);
+		assert.deepEqual(entriesOfType(queuedBoundary, LOOPGUARD_L1_CUSTOM_TYPE), [
+			createLoopguardInterventionEntry("L1"),
+		]);
+		assert.equal(h.sentUserMessages.length, 0);
 		let records = readLog();
 		assert.equal(records.length, 1);
 		assert.equal(records[0].kind, "intervention");
@@ -356,17 +416,24 @@ test("queued L1 waits for extension prompt end, then sends and logs progress aft
 	}
 });
 
-test("hard signal queues L2 while prompt is active and flushes after prompt end", async () => {
+test("hard signal queues L2 while prompt is active and delivers hidden boundary only on next turn_end", async () => {
 	const h = await start();
 	try {
 		await h.emit("agent_start");
 		await h.emit("ui_prompt_start", { type: "ui_prompt_start", reason: "ui_prompt", kind: "confirm" });
 		const cycle = "xyz".repeat(100);
-		await emitStep(h, thinkingContent(cycle));
+		const promptStepBoundary = await emitStep(h, thinkingContent(cycle));
+		assert.equal(promptStepBoundary, undefined, "no loopguard boundary while prompt is active");
 		assert.equal(h.sentUserMessages.length, 0);
 		await h.emit("ui_prompt_end", { type: "ui_prompt_end", reason: "ui_prompt", kind: "confirm" });
-		assert.equal(h.sentUserMessages.length, 1);
-		assert.equal(h.sentUserMessages[0].content, L2_REPORT_MESSAGE);
+		assert.equal(h.sentUserMessages.length, 0, "prompt end must not send queued L2 as a user message");
+		assert.equal(l2Entries(h).length, 0);
+		const queuedBoundary = await emitStep(h, thinkingContent("Short follow-up."));
+		assert.equal(queuedBoundary?.continue, true);
+		assert.deepEqual(entriesOfType(queuedBoundary, LOOPGUARD_L2_CUSTOM_TYPE), [
+			createLoopguardInterventionEntry("L2"),
+		]);
+		assert.equal(h.sentUserMessages.length, 0);
 		const interventions = readLog().filter((record) => record.kind === "intervention");
 		assert.equal(interventions.length, 1);
 		assert.equal(interventions[0].level, "L2");
@@ -383,7 +450,8 @@ test("L1/L2/L3 escalation works end-to-end and logs outcomes after L1 and L2", a
 	try {
 		await h.emit("agent_start");
 		for (let i = 0; i < 3; i++) await stall();
-		assert.equal(h.sentUserMessages.at(-1)?.content, L1_STEER_MESSAGE);
+		assert.equal(l1Entries(h).at(-1)?.content, L1_STEER_MESSAGE);
+		assert.equal(l1Entries(h).at(-1)?.display, false);
 
 		await emitStep(h, visibleContent("Progress after the first steer."));
 		let records = readLog();
@@ -393,7 +461,9 @@ test("L1/L2/L3 escalation works end-to-end and logs outcomes after L1 and L2", a
 
 		for (let i = 0; i < 3; i++) await stall();
 		for (let i = 0; i < 3; i++) await stall();
-		assert.equal(h.sentUserMessages.at(-1)?.content, L2_REPORT_MESSAGE);
+		assert.equal(l2Entries(h).at(-1)?.content, L2_REPORT_MESSAGE);
+		assert.equal(l2Entries(h).at(-1)?.display, false);
+		assert.equal(h.sentUserMessages.length, 0);
 
 		await stall();
 		records = readLog();
@@ -423,14 +493,20 @@ test("silence reminder and loop guard counters remain independent", async () => 
 		assert.equal(readLog().filter((record) => record.kind === "intervention").length, 0);
 
 		await emitStep(h, thinkingContent("Short thought."));
-		await emitStep(h, thinkingContent("Short thought."));
-		assert.equal(h.sentUserMessages.length, 1);
-		assert.equal(h.sentUserMessages[0].content, SILENCE_REMINDER_MESSAGE);
+		const reminderBoundary = await emitStep(h, thinkingContent("Short thought."));
+		assert.equal(h.sentUserMessages.length, 0, "silence reminder is a hidden boundary, not a user message");
+		assert.equal(reminderBoundary?.continue, true);
+		assert.equal(reminderBoundary?.entries?.length, 1);
+		assert.equal(reminderBoundary.entries[0].type, "custom_message");
+		assert.equal(reminderBoundary.entries[0].display, false);
+		assert.equal(reminderBoundary.entries[0].content, SILENCE_REMINDER_MESSAGE);
 		assert.equal(readLog().filter((record) => record.kind === "intervention").length, 0);
 
-		for (let i = 0; i < 3; i++) await emitStep(h, thinkingContent(longReasoning(`Independent ${i}`)));
-		assert.equal(h.sentUserMessages.length, 2);
-		assert.equal(h.sentUserMessages[1].content, L1_STEER_MESSAGE, "loop guard did not share the silence streak");
+		let l1Boundary;
+		for (let i = 0; i < 3; i++) l1Boundary = await emitStep(h, thinkingContent(longReasoning(`Independent ${i}`)));
+		assert.equal(l1Boundary?.continue, true);
+		assert.deepEqual(entriesOfType(l1Boundary, LOOPGUARD_L1_CUSTOM_TYPE), [createLoopguardInterventionEntry("L1")]);
+		assert.equal(h.sentUserMessages.length, 0, "loop guard did not share the silence streak or send user messages");
 		assert.equal(readLog(silenceLogPath).filter((record) => record.kind === "reminder").length, 1);
 	} finally {
 		await h.emit("session_shutdown");
@@ -445,91 +521,138 @@ test("agent_start retries do not reset loopguard allowances but before_agent_sta
 		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
 		await h.emit("agent_start");
 		for (let i = 0; i < 3; i++) await stall();
-		assert.equal(h.sentUserMessages.at(-1)?.content, L1_STEER_MESSAGE);
+		assert.equal(l1Entries(h).at(-1)?.content, L1_STEER_MESSAGE);
 		for (let i = 0; i < 3; i++) await stall();
-		assert.equal(h.sentUserMessages.length, 2);
-		assert.equal(h.sentUserMessages.at(-1)?.content, L1_STEER_MESSAGE);
+		assert.equal(l1Entries(h).length, 2);
+		assert.equal(l1Entries(h).at(-1)?.content, L1_STEER_MESSAGE);
 
 		await h.emit("agent_start");
 		for (let i = 0; i < 3; i++) await stall();
-		assert.equal(h.sentUserMessages.at(-1)?.content, L2_REPORT_MESSAGE, "retry boundary must not reopen L1 allowance");
+		assert.equal(l2Entries(h).at(-1)?.content, L2_REPORT_MESSAGE, "retry boundary must not reopen L1 allowance");
 
 		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "next" });
 		await h.emit("agent_start");
 		for (let i = 0; i < 3; i++) await stall();
-		assert.equal(h.sentUserMessages.at(-1)?.content, L1_STEER_MESSAGE, "true top-level boundary restores allowance");
+		assert.equal(l1Entries(h).at(-1)?.content, L1_STEER_MESSAGE, "true top-level boundary restores allowance");
+		assert.equal(h.sentUserMessages.length, 0);
 	} finally {
 		await h.emit("session_shutdown");
 	}
 });
 
-test("L1 send failure logs failure, warns, is not retried, and consumes allowance", async () => {
+test("loopguard log write failure warns and still returns hidden boundary", async () => {
 	const h = await start();
 	let counter = 0;
-	const stall = () => emitStep(h, thinkingContent(longReasoning(`FailL1 ${counter++}`)));
+	const stall = () => emitStep(h, thinkingContent(longReasoning(`LogFail ${counter++}`)));
 	try {
+		mkdirSync(logPath, { recursive: true });
 		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
 		await h.emit("agent_start");
-		h.failNextSend(new Error("l1 boom"));
-		for (let i = 0; i < 3; i++) await stall();
-		assert.equal(h.sentUserMessages.length, 1);
-		let records = readLog();
-		assert.equal(records.length, 1);
-		assert.equal(records[0].kind, "failure");
-		assert.equal(records[0].level, "L1");
-		assert.equal(records[0].reason, "reasoning-only");
-		assert.equal(records[0].error, "l1 boom");
+		let boundary;
+		for (let i = 0; i < 3; i++) boundary = await stall();
+		assert.equal(boundary?.continue, true);
+		assert.deepEqual(entriesOfType(boundary, LOOPGUARD_L1_CUSTOM_TYPE), [createLoopguardInterventionEntry("L1")]);
+		assert.equal(h.sentUserMessages.length, 0);
 		assert.ok(
 			h.notifications.some(
-				(entry) => entry.level === "warning" && entry.message.includes("failed to send L1 intervention") && entry.message.includes("l1 boom"),
+				(entry) => entry.level === "warning" && entry.message.includes("could not write log"),
 			),
 		);
+		await emitStep(h, visibleContent("Progress after hidden intervention."));
+		assert.equal(h.aborts, 0);
+	} finally {
+		rmSync(logPath, { recursive: true, force: true });
+		await h.emit("session_shutdown");
+	}
+});
 
-		await emitStep(h, visibleContent("Progress after failed steer."));
-		assert.equal(readLog().filter((record) => record.kind === "outcome").length, 0);
-		await emitStep(h, thinkingContent("Short thought."));
-		assert.equal(h.sentUserMessages.length, 1, "failed L1 is not retried");
+test("stale queued loopguard interventions are discarded on agent_end, before_agent_start, and session shutdown", async () => {
+	const triggerQueuedL1 = async (h: ReturnType<typeof harness>) => {
+		await h.emit("ui_prompt_start", { type: "ui_prompt_start", reason: "ui_prompt", kind: "custom" });
+		for (let i = 0; i < 3; i++) await emitStep(h, thinkingContent(longReasoning(`Stale ${i}`)));
+		await h.emit("ui_prompt_end", { type: "ui_prompt_end", reason: "ui_prompt", kind: "custom" });
+	};
 
-		for (let i = 0; i < 3; i++) await stall();
-		assert.equal(h.sentUserMessages.length, 2);
-		assert.equal(h.sentUserMessages.at(-1)?.content, L1_STEER_MESSAGE);
-		for (let i = 0; i < 3; i++) await stall();
-		assert.equal(h.sentUserMessages.at(-1)?.content, L2_REPORT_MESSAGE, "failed L1 consumed the first allowance");
+	let h = await start();
+	try {
+		await h.emit("agent_start");
+		await triggerQueuedL1(h);
+		await h.emit("agent_end");
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "next" });
+		await h.emit("agent_start");
+		assert.equal(await emitStep(h, thinkingContent("Short thought.")), undefined);
+		assert.equal(readLog().filter((record) => record.kind === "intervention").length, 0);
+	} finally {
+		await h.emit("session_shutdown");
+	}
+
+	h = await start();
+	try {
+		await h.emit("agent_start");
+		await triggerQueuedL1(h);
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "next" });
+		await h.emit("agent_start");
+		assert.equal(await emitStep(h, thinkingContent("Short thought.")), undefined);
+		assert.equal(readLog().filter((record) => record.kind === "intervention").length, 0);
+	} finally {
+		await h.emit("session_shutdown");
+	}
+
+	h = await start();
+	try {
+		await h.emit("agent_start");
+		await triggerQueuedL1(h);
+		await h.emit("session_shutdown");
+		await h.startSession("reload");
+		await h.emit("agent_start");
+		assert.equal(await emitStep(h, thinkingContent("Short thought.")), undefined);
+		assert.equal(readLog().filter((record) => record.kind === "intervention").length, 0);
 	} finally {
 		await h.emit("session_shutdown");
 	}
 });
 
-test("L2 send failure logs failure, warns, is not retried, and escalates to L3", async () => {
-	const h = await start();
+test("queued and same-turn same-level loopguard interventions dedupe entries while logging each intervention", async () => {
+	const h = await start({ silenceReminder: { enabled: false }, maxL2PerTurn: 2 });
 	const cycle = "abc".repeat(100);
 	try {
 		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
 		await h.emit("agent_start");
-		h.failNextSend(new Error("l2 boom"));
+		await h.emit("ui_prompt_start", { type: "ui_prompt_start", reason: "ui_prompt", kind: "custom" });
 		await emitStep(h, thinkingContent(cycle));
-		assert.equal(h.sentUserMessages.length, 1);
-		assert.equal(h.sentUserMessages[0].content, L2_REPORT_MESSAGE);
-		let records = readLog();
-		assert.equal(records.length, 1);
-		assert.equal(records[0].kind, "failure");
-		assert.equal(records[0].level, "L2");
-		assert.equal(records[0].reason, "tail-cycle");
-		assert.equal(records[0].error, "l2 boom");
-		assert.ok(
-			h.notifications.some(
-				(entry) => entry.level === "warning" && entry.message.includes("failed to send L2 intervention") && entry.message.includes("l2 boom"),
-			),
-		);
+		await h.emit("ui_prompt_end", { type: "ui_prompt_end", reason: "ui_prompt", kind: "custom" });
+		const boundary = await emitStep(h, thinkingContent(cycle));
+		assert.equal(boundary?.continue, true);
+		assert.deepEqual(boundary.entries.map((entry: any) => entry.customType), [LOOPGUARD_L2_CUSTOM_TYPE]);
+		assert.equal(boundary.entries.length, 1, "same-level queued and current entries are deduped");
+		const interventions = readLog().filter((record) => record.kind === "intervention");
+		assert.deepEqual(interventions.map((record) => record.level), ["L2", "L2"]);
+		assert.ok(interventions.every((record) => record.reason === "tail-cycle"));
+		assert.equal(h.sentUserMessages.length, 0);
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
 
+test("L3 abort returns undefined and clears queued loopguard interventions", async () => {
+	const h = await start({ silenceReminder: { enabled: false }, maxL2PerTurn: 1 });
+	const cycle = "abc".repeat(100);
+	try {
+		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
+		await h.emit("agent_start");
+		await h.emit("ui_prompt_start", { type: "ui_prompt_start", reason: "ui_prompt", kind: "custom" });
 		await emitStep(h, thinkingContent(cycle));
-		assert.equal(h.sentUserMessages.length, 1, "failed L2 is not retried");
+		await h.emit("ui_prompt_end", { type: "ui_prompt_end", reason: "ui_prompt", kind: "custom" });
+		const abortBoundary = await emitStep(h, thinkingContent(cycle));
+		assert.equal(abortBoundary, undefined);
 		assert.equal(h.aborts, 1);
-		records = readLog();
 		assert.deepEqual(
-			records.map((record) => `${record.kind}:${record.level}`),
-			["failure:L2", "intervention:L3"],
+			readLog().filter((record) => record.kind === "intervention").map((record) => record.level),
+			["L3"],
 		);
+		await h.emit("agent_start");
+		assert.equal(await emitStep(h, thinkingContent("Short thought.")), undefined, "queue was cleared by L3 abort");
+		assert.equal(l2Entries(h).length, 0);
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -542,14 +665,20 @@ test("equal silence and loopguard thresholds keep only loopguard and defer silen
 	try {
 		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
 		await h.emit("agent_start");
-		for (let i = 0; i < 3; i++) await stall();
-		assert.equal(h.sentUserMessages.length, 1);
-		assert.equal(h.sentUserMessages[0].content, L1_STEER_MESSAGE);
+		let l1Boundary;
+		for (let i = 0; i < 3; i++) l1Boundary = await stall();
+		assert.equal(l1Boundary?.continue, true);
+		assert.deepEqual(entriesOfType(l1Boundary, LOOPGUARD_L1_CUSTOM_TYPE), [createLoopguardInterventionEntry("L1")]);
+		assert.equal(h.sentUserMessages.length, 0);
 		assert.equal(readLog(silenceLogPath).filter((record) => record.kind === "reminder").length, 0);
 
-		await emitStep(h, thinkingContent("Short thought."));
-		assert.equal(h.sentUserMessages.length, 2);
-		assert.equal(h.sentUserMessages[1].content, SILENCE_REMINDER_MESSAGE, "deferred reminder fires on a later step");
+		const deferredBoundary = await emitStep(h, thinkingContent("Short thought."));
+		assert.equal(h.sentUserMessages.length, 0, "deferred silence reminder stays a hidden boundary");
+		assert.equal(deferredBoundary?.continue, true);
+		assert.equal(deferredBoundary?.entries?.length, 1);
+		assert.equal(deferredBoundary.entries[0].type, "custom_message");
+		assert.equal(deferredBoundary.entries[0].display, false);
+		assert.equal(deferredBoundary.entries[0].content, SILENCE_REMINDER_MESSAGE, "deferred reminder fires on a later step");
 		assert.deepEqual(readLog(silenceLogPath).map((record) => record.kind), ["reminder"]);
 	} finally {
 		await h.emit("session_shutdown");
@@ -561,16 +690,22 @@ test("pending silence outcome is recorded when loopguard intervenes on the same 
 	try {
 		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "turn" });
 		await h.emit("agent_start");
-		await emitStep(h, thinkingContent("Short thought."));
-		assert.equal(h.sentUserMessages.length, 1);
-		assert.equal(h.sentUserMessages[0].content, SILENCE_REMINDER_MESSAGE);
+		const reminderBoundary = await emitStep(h, thinkingContent("Short thought."));
+		assert.equal(h.sentUserMessages.length, 0);
+		assert.equal(reminderBoundary?.continue, true);
+		assert.equal(reminderBoundary?.entries?.[0]?.content, SILENCE_REMINDER_MESSAGE);
 		assert.deepEqual(readLog(silenceLogPath).map((record) => record.kind), ["reminder"]);
 
 		await h.emit("before_agent_start", { type: "before_agent_start", messageType: "user", prompt: "next" });
 		await h.emit("agent_start");
-		await emitStep(h, thinkingContent(longReasoning("Pending outcome")));
-		assert.equal(h.sentUserMessages.length, 2);
-		assert.equal(h.sentUserMessages[1].content, L1_STEER_MESSAGE, "loopguard wins the completed step");
+		const interventionBoundary = await emitStep(h, thinkingContent(longReasoning("Pending outcome")));
+		assert.equal(interventionBoundary?.continue, true);
+		assert.deepEqual(entriesOfType(interventionBoundary, LOOPGUARD_L1_CUSTOM_TYPE), [
+			createLoopguardInterventionEntry("L1"),
+		]);
+		assert.equal(h.sentUserMessages.length, 0);
+		assert.equal(entriesOfType(interventionBoundary, "compact-transcript-silence-reminder").length, 0);
+		assert.equal(entriesOfType(interventionBoundary, "compact-transcript-silence-continuation").length, 0);
 		const silenceRecords = readLog(silenceLogPath);
 		assert.deepEqual(silenceRecords.map((record) => record.kind), ["reminder", "outcome"]);
 		assert.equal(silenceRecords[1].gotText, false, "pending silence outcome survives loopguard intervention");
@@ -600,9 +735,20 @@ test("loop guard config is user-level only and invalid values warn and fall back
 		assert.ok(shortLong.length >= 120);
 		await emitStep(h, thinkingContent(shortLong));
 		await emitStep(h, thinkingContent(longReasoning("Short config second", 2)));
-		assert.equal(h.sentUserMessages[0]?.content, L1_STEER_MESSAGE, "maxThinkingSteps override applies");
+		assert.equal(l1Entries(h)[0]?.content, L1_STEER_MESSAGE, "maxThinkingSteps override applies");
+		assert.equal(h.sentUserMessages.length, 0);
 	} finally {
 		await h.emit("session_shutdown");
+	}
+});
+
+test("extension runtime source has no sendUserMessage path", () => {
+	const extensionsDir = fileURLToPath(new URL("../extensions", import.meta.url));
+	const files = readdirSync(extensionsDir).filter((file) => file.endsWith(".ts"));
+	assert.ok(files.length > 0);
+	for (const file of files) {
+		const source = readFileSync(join(extensionsDir, file), "utf8");
+		assert.equal(source.includes("sendUserMessage"), false, `${file} must not call sendUserMessage`);
 	}
 });
 

@@ -13,34 +13,39 @@ import { join } from "node:path";
 import {
 	advanceSilenceState,
 	beginTopLevelTurn,
-	createSilenceFailureRecord,
+	consumeSilenceTimerDue,
+	createSilenceContinuationEntry,
+	createSilenceContinuationRecord,
 	createSilenceOutcomeRecord,
+	createSilenceReminderEntry,
 	createSilenceReminderRecord,
 	createSilenceState,
 	DEFAULT_SILENCE_CONFIG,
+	discardSilenceContinuation,
+	discardSilenceTimerDue,
 	loadSilenceConfig,
 	markSilenceReminderDelivered,
+	markSilenceTimerDue,
 	modelInfoFrom,
 	SILENCE_LOG_FILENAME,
-	SILENCE_REMINDER_MESSAGE,
+	type SilenceBoundaryEntry,
 	type SilenceReminderConfig,
 	type SilenceReminderState,
 	type SilenceReminderTrigger,
 } from "./silence-reminder.ts";
 import {
 	beginTopLevelLoopguardTurn,
-	createLoopFailureRecord,
+	createLoopguardInterventionEntry,
 	createLoopInterventionRecord,
 	createLoopOutcomeRecord,
 	createLoopguardState,
 	flushQueuedInterventions,
 	LOOPGUARD_LOG_FILENAME,
 	LOOPGUARD_STATUS_KEY,
-	L1_STEER_MESSAGE,
-	L2_REPORT_MESSAGE,
 	markInterventionDelivered,
 	processLoopguardStep,
 	setLoopguardPromptActive,
+	type LoopguardBoundaryEntry,
 	type LoopguardState,
 } from "./loop-intervention.ts";
 import {
@@ -1604,107 +1609,27 @@ function resetSilenceTimer(pi: ExtensionAPI, ctx: ExtensionContext, expectedEpoc
 	const timer = setTimeout(() => {
 		if (state.silenceTimer !== timer || epoch !== state.silenceTimerEpoch) return;
 		state.silenceTimer = undefined;
-		void handleSilenceTimer(pi, ctx, epoch);
+		markSilenceTimerDue(state.silenceState);
 	}, delay);
 	timer.unref?.();
 	state.silenceTimer = timer;
 }
 
-async function handleSilenceTimer(pi: ExtensionAPI, ctx: ExtensionContext, epoch: number): Promise<void> {
-	if (epoch !== state.silenceTimerEpoch || !state.agentActive || state.loopState.promptActive) return;
-	state.silenceState.streak = 0;
-	await sendSilenceReminder(pi, ctx, modelInfoFrom(ctx.model), "timer", epoch);
-}
+type BoundaryEntry = SilenceBoundaryEntry | LoopguardBoundaryEntry;
 
-async function sendLoopguardMessage(
-	pi: ExtensionAPI,
-	ctx: ExtensionContext,
-	level: "L1" | "L2",
-	reason: string,
-	model = modelInfoFrom(ctx.model),
-): Promise<void> {
-	const timestamp = new Date().toISOString();
-	const sessionId = silenceSessionId(ctx);
-	const cwd = ctx.cwd;
-	const epoch = state.silenceTimerEpoch;
-	try {
-		const message = level === "L1" ? L1_STEER_MESSAGE : L2_REPORT_MESSAGE;
-		const pending = pi.sendUserMessage(message, { deliverAs: "steer" }) as unknown;
-		if (pending && typeof (pending as PromiseLike<void>).then === "function") await pending;
-	} catch (error) {
-		const errorMessage = error instanceof Error ? error.message : String(error);
-		appendLoopguardLog(
-			createLoopFailureRecord({ level, reason, error: errorMessage, sessionId, timestamp, cwd, model }),
-			ctx,
-		);
-		ctx.ui.notify(
-			`Compact transcript loop guard: failed to send ${level} intervention: ${errorMessage}`,
-			"warning",
-		);
-		resetSilenceTimer(pi, ctx, epoch);
-		return;
-	}
-	appendLoopguardLog(
-		createLoopInterventionRecord({ level, reason, sessionId, timestamp, cwd, model }),
-		ctx,
-	);
-	markInterventionDelivered(state.loopState, level);
-	resetSilenceTimer(pi, ctx, epoch);
-}
-
-async function sendSilenceReminder(
-	pi: ExtensionAPI,
-	ctx: ExtensionContext,
-	model: ReturnType<typeof modelInfoFrom>,
-	trigger: SilenceReminderTrigger,
-	epoch = state.silenceTimerEpoch,
-): Promise<void> {
-	const sessionId = silenceSessionId(ctx);
-	const timestamp = new Date().toISOString();
-	const cwd = ctx.cwd;
-	try {
-		const pending = pi.sendUserMessage(SILENCE_REMINDER_MESSAGE, { deliverAs: "steer" }) as unknown;
-		if (pending && typeof (pending as PromiseLike<void>).then === "function") await pending;
-	} catch (error) {
-		const errorMessage = error instanceof Error ? error.message : String(error);
-		appendSilenceLog(
-			createSilenceFailureRecord({
-				error: errorMessage,
-				sessionId,
-				timestamp,
-				cwd,
-				steps: state.silenceConfig.steps,
-				source: trigger,
-				model,
-			}),
-			ctx,
-		);
-		ctx.ui.notify(
-			`Compact transcript silence reminder: failed to send reminder: ${errorMessage}`,
-			"warning",
-		);
-		resetSilenceTimer(pi, ctx, epoch);
-		return;
-	}
-	markSilenceReminderDelivered(state.silenceState);
-	appendSilenceLog(
-		createSilenceReminderRecord({
-			sessionId,
-			timestamp,
-			cwd,
-			steps: state.silenceConfig.steps,
-			source: trigger,
-			model,
-		}),
-		ctx,
-	);
-	resetSilenceTimer(pi, ctx, epoch);
-}
-
-async function flushLoopguardPromptQueue(pi: ExtensionAPI, ctx: ExtensionContext): Promise<void> {
-	for (const queued of flushQueuedInterventions(state.loopState)) {
-		await sendLoopguardMessage(pi, ctx, queued.level, queued.reason);
-	}
+function combineBoundary(
+	event: { entries?: unknown; continue?: unknown },
+	entries: BoundaryEntry[],
+): { entries: unknown[]; continue: true } | undefined {
+	const seen = new Set<string>();
+	const unique = entries.filter((entry) => {
+		if (seen.has(entry.customType)) return false;
+		seen.add(entry.customType);
+		return true;
+	});
+	if (unique.length === 0) return undefined;
+	const existing = Array.isArray(event.entries) ? event.entries : [];
+	return { entries: [...existing, ...unique], continue: true };
 }
 
 function restoreConfigFromBranch(ctx: ExtensionContext) {
@@ -1917,6 +1842,9 @@ export default function compactTranscript(pi: ExtensionAPI) {
 
 	pi.on("session_shutdown", async (_event, ctx) => {
 		invalidateSilenceTimer();
+		discardSilenceTimerDue(state.silenceState);
+		discardSilenceContinuation(state.silenceState);
+		flushQueuedInterventions(state.loopState);
 		state.agentActive = false;
 		clearCurrentThought();
 		stopBlinkTimer();
@@ -1927,6 +1855,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 
 	pi.on("input", (event, ctx) => {
 		if (event.source === "extension") return;
+		discardSilenceTimerDue(state.silenceState);
 		resetSilenceTimer(pi, ctx);
 	});
 
@@ -1941,12 +1870,14 @@ export default function compactTranscript(pi: ExtensionAPI) {
 			clearCurrentThought();
 		}
 		if (event.message?.role !== "user") return;
+		discardSilenceTimerDue(state.silenceState);
 		resetSilenceTimer(pi, ctx);
 	});
 
 	pi.on("before_agent_start", (_event, ctx) => {
 		beginTopLevelTurn(state.silenceState);
 		beginTopLevelLoopguardTurn(state.loopState);
+		flushQueuedInterventions(state.loopState);
 		resetSilenceTimer(pi, ctx);
 		ctx.ui.setStatus(LOOPGUARD_STATUS_KEY, undefined);
 	});
@@ -1963,6 +1894,9 @@ export default function compactTranscript(pi: ExtensionAPI) {
 	pi.on("agent_end", (_event, _ctx) => {
 		state.agentActive = false;
 		invalidateSilenceTimer();
+		discardSilenceTimerDue(state.silenceState);
+		discardSilenceContinuation(state.silenceState);
+		flushQueuedInterventions(state.loopState);
 		state.currentBurst = [];
 		clearCurrentThought();
 		state.runningToolIds.clear();
@@ -1979,11 +1913,12 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		const timestamp = new Date().toISOString();
 		const cwd = ctx.cwd;
 		const model = modelInfoFrom(ctx.model) ?? modelInfoFrom(event.message);
-		const step = classifyAssistantStep({
+		const stepInput = {
 			message: event.message,
 			outcome: (event as { outcome?: unknown }).outcome,
 			toolResults: (event as { toolResults?: unknown }).toolResults,
-		});
+		};
+		const step = classifyAssistantStep(stepInput);
 		const loopResult = step.accepted
 			? processLoopguardStep(
 					state.loopState,
@@ -1996,16 +1931,15 @@ export default function compactTranscript(pi: ExtensionAPI) {
 				)
 			: undefined;
 		const intervention = loopResult?.intervention;
-		const silenceResult = advanceSilenceState(
-			state.silenceState,
-			{
-				message: event.message,
-				outcome: (event as { outcome?: unknown }).outcome,
-				toolResults: (event as { toolResults?: unknown }).toolResults,
-			},
-			state.silenceConfig,
-			{ suppressReminder: Boolean(intervention) || state.loopState.promptActive },
-		);
+		const isL3Abort = intervention?.level === "L3";
+		const promptActive = state.loopState.promptActive;
+		const queuedInterventions =
+			!promptActive && !isL3Abort ? flushQueuedInterventions(state.loopState) : [];
+		const hasLoopIntervention = Boolean(intervention) || queuedInterventions.length > 0;
+		const suppressSilence = hasLoopIntervention || promptActive;
+		const silenceResult = advanceSilenceState(state.silenceState, stepInput, state.silenceConfig, {
+			suppressReminder: suppressSilence,
+		});
 		if (silenceResult.outcome) {
 			appendSilenceLog(
 				createSilenceOutcomeRecord({
@@ -2018,25 +1952,55 @@ export default function compactTranscript(pi: ExtensionAPI) {
 				ctx,
 			);
 		}
-		if (silenceResult.remind) {
-			await sendSilenceReminder(pi, ctx, model, "steps");
+		const silenceEntries: BoundaryEntry[] = [];
+		if (suppressSilence) {
+			discardSilenceTimerDue(state.silenceState);
+		} else {
+			const timerDue = step.accepted && state.agentActive && consumeSilenceTimerDue(state.silenceState);
+			if (!step.accepted || !state.agentActive) discardSilenceTimerDue(state.silenceState);
+			if (silenceResult.remind || timerDue) {
+				discardSilenceTimerDue(state.silenceState);
+				const source: SilenceReminderTrigger = silenceResult.remind ? "steps" : "timer";
+				if (!silenceResult.remind) state.silenceState.streak = 0;
+				markSilenceReminderDelivered(state.silenceState);
+				appendSilenceLog(
+					createSilenceReminderRecord({
+						sessionId,
+						timestamp,
+						cwd,
+						steps: state.silenceConfig.steps,
+						source,
+						model,
+					}),
+					ctx,
+				);
+				silenceEntries.push(createSilenceReminderEntry());
+				resetSilenceTimer(pi, ctx);
+			}
+			if (silenceResult.continuation) {
+				appendSilenceLog(
+					createSilenceContinuationRecord({ sessionId, timestamp, cwd, model }),
+					ctx,
+				);
+				silenceEntries.push(createSilenceContinuationEntry());
+			}
 		}
-		if (!loopResult) return;
-		for (const outcome of loopResult.outcomes ?? []) {
-			appendLoopguardLog(
-				createLoopOutcomeRecord({
-					level: outcome.level,
-					gotProgress: outcome.gotProgress,
-					sessionId,
-					timestamp: new Date().toISOString(),
-					cwd,
-					model,
-				}),
-				ctx,
-			);
+		if (loopResult) {
+			for (const outcome of loopResult.outcomes ?? []) {
+				appendLoopguardLog(
+					createLoopOutcomeRecord({
+						level: outcome.level,
+						gotProgress: outcome.gotProgress,
+						sessionId,
+						timestamp: new Date().toISOString(),
+						cwd,
+						model,
+					}),
+					ctx,
+				);
+			}
 		}
-		if (!intervention) return;
-		if (intervention.level === "L3") {
+		if (intervention?.level === "L3") {
 			appendLoopguardLog(
 				createLoopInterventionRecord({
 					level: "L3",
@@ -2049,23 +2013,57 @@ export default function compactTranscript(pi: ExtensionAPI) {
 				ctx,
 			);
 			ctx.ui.setStatus(LOOPGUARD_STATUS_KEY, `Loop guard L3 abort: ${intervention.reason}`);
+			flushQueuedInterventions(state.loopState);
 			ctx.abort();
-			return;
+			return undefined;
 		}
-		if (!intervention.queued) {
-			await sendLoopguardMessage(pi, ctx, intervention.level, intervention.reason, model);
+		const loopEntries: BoundaryEntry[] = [];
+		if (!promptActive) {
+			for (const queued of queuedInterventions) {
+				appendLoopguardLog(
+					createLoopInterventionRecord({
+						level: queued.level,
+						reason: queued.reason,
+						sessionId,
+						timestamp,
+						cwd,
+						model,
+					}),
+					ctx,
+				);
+				markInterventionDelivered(state.loopState, queued.level);
+				loopEntries.push(createLoopguardInterventionEntry(queued.level));
+			}
+			if (intervention && intervention.level !== "L3" && !intervention.queued) {
+				appendLoopguardLog(
+					createLoopInterventionRecord({
+						level: intervention.level,
+						reason: intervention.reason,
+						sessionId,
+						timestamp,
+						cwd,
+						model,
+					}),
+					ctx,
+				);
+				markInterventionDelivered(state.loopState, intervention.level);
+				loopEntries.push(createLoopguardInterventionEntry(intervention.level));
+			}
+			if (loopEntries.length > 0) resetSilenceTimer(pi, ctx);
 		}
+		return combineBoundary(event, loopEntries.length > 0 ? loopEntries : silenceEntries);
 	});
 
 	pi.on("ui_prompt_start", () => {
 		setLoopguardPromptActive(state.loopState, true);
 		// Blocking prompts suspend silence reminders; end restarts a full interval.
 		invalidateSilenceTimer();
+		discardSilenceTimerDue(state.silenceState);
+		discardSilenceContinuation(state.silenceState);
 	});
 
 	pi.on("ui_prompt_end", async (_event, ctx) => {
 		setLoopguardPromptActive(state.loopState, false);
-		await flushLoopguardPromptQueue(pi, ctx);
 		state.silenceState.streak = 0;
 		if (state.agentActive) resetSilenceTimer(pi, ctx);
 	});

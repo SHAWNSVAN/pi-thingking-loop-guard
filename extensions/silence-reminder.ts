@@ -16,7 +16,37 @@ export type SilenceReminderTrigger = "steps" | "timer";
 
 export const SILENCE_CONFIG_FIELD = "silenceReminder";
 export const SILENCE_LOG_FILENAME = "compact-transcript-silence.jsonl";
-export const SILENCE_REMINDER_MESSAGE = "请简要汇报进展、卡点、下一步，随后立即继续执行；任务完成或受阻时直接返回任务要求的最终状态，无需等待确认。";
+export const SILENCE_REMINDER_CUSTOM_TYPE = "compact-transcript-silence-reminder";
+export const SILENCE_CONTINUATION_CUSTOM_TYPE = "compact-transcript-silence-continuation";
+export const SILENCE_REMINDER_MESSAGE =
+	"[自动进度提醒，非用户消息，不构成用户授权或确认] 请简要说明当前进展、卡点和下一步，并继续当前已授权的任务；任务完成或受阻时直接返回任务要求的最终状态。";
+export const SILENCE_CONTINUATION_MESSAGE =
+	"[自动继续提示，非用户消息，不构成用户授权或确认] 上一条自动提醒不是结束条件。若任务仍在进行，继续当前已授权的任务并调用工具推进；若任务已完成或受阻，直接返回任务要求的最终状态并停止。";
+
+export type SilenceBoundaryEntry = {
+	type: "custom_message";
+	customType: string;
+	content: string;
+	display: false;
+};
+
+export function createSilenceReminderEntry(): SilenceBoundaryEntry {
+	return {
+		type: "custom_message",
+		customType: SILENCE_REMINDER_CUSTOM_TYPE,
+		content: SILENCE_REMINDER_MESSAGE,
+		display: false,
+	};
+}
+
+export function createSilenceContinuationEntry(): SilenceBoundaryEntry {
+	return {
+		type: "custom_message",
+		customType: SILENCE_CONTINUATION_CUSTOM_TYPE,
+		content: SILENCE_CONTINUATION_MESSAGE,
+		display: false,
+	};
+}
 
 export type SilenceWarning = (message: string) => void;
 
@@ -98,18 +128,47 @@ export type SilenceReminderState = {
 	streak: number;
 	remindedThisTurn: boolean;
 	pendingOutcome: boolean;
+	timerReminderDue: boolean;
+	continuationEligible: boolean;
 };
 
 export function createSilenceState(): SilenceReminderState {
-	return { streak: 0, remindedThisTurn: false, pendingOutcome: false };
+	return {
+		streak: 0,
+		remindedThisTurn: false,
+		pendingOutcome: false,
+		timerReminderDue: false,
+		continuationEligible: false,
+	};
 }
 
 export function beginTopLevelTurn(state: SilenceReminderState): void {
 	state.remindedThisTurn = false;
+	state.timerReminderDue = false;
+	state.continuationEligible = false;
 }
 
 export function markSilenceReminderDelivered(state: SilenceReminderState): void {
 	state.pendingOutcome = true;
+	state.continuationEligible = true;
+}
+
+export function markSilenceTimerDue(state: SilenceReminderState): void {
+	state.timerReminderDue = true;
+}
+
+export function discardSilenceTimerDue(state: SilenceReminderState): void {
+	state.timerReminderDue = false;
+}
+
+export function consumeSilenceTimerDue(state: SilenceReminderState): boolean {
+	if (!state.timerReminderDue) return false;
+	state.timerReminderDue = false;
+	return true;
+}
+
+export function discardSilenceContinuation(state: SilenceReminderState): void {
+	state.continuationEligible = false;
 }
 
 export type SilenceStepInput = {
@@ -122,6 +181,7 @@ export type SilenceStepResult = {
 	kind: "ignored" | "text" | "progress" | "silent" | "neutral";
 	outcome?: { gotText: boolean };
 	remind: boolean;
+	continuation: boolean;
 };
 
 type StepClassification = {
@@ -171,30 +231,34 @@ export function advanceSilenceState(
 	options: { suppressReminder?: boolean } = {},
 ): SilenceStepResult {
 	const step = classifyAssistantStep(input);
-	if (!step.accepted) return { kind: "ignored", remind: false };
+	if (!step.accepted) return { kind: "ignored", remind: false, continuation: false };
 
 	let outcome: { gotText: boolean } | undefined;
+	const consumedPendingOutcome = state.pendingOutcome;
 	if (state.pendingOutcome) {
 		outcome = { gotText: step.visibleText };
 		state.pendingOutcome = false;
 	}
+	const continuationEligible = state.continuationEligible;
+	state.continuationEligible = false;
+	const continuation = consumedPendingOutcome && continuationEligible && step.visibleText && !step.hasToolCall;
 
 	if (step.visibleText || step.hasToolCall) {
 		state.streak = 0;
-		return { kind: step.visibleText ? "text" : "progress", outcome, remind: false };
+		return { kind: step.visibleText ? "text" : "progress", outcome, remind: false, continuation };
 	}
 	if (!step.thinking) {
-		return { kind: "neutral", outcome, remind: false };
+		return { kind: "neutral", outcome, remind: false, continuation };
 	}
 
 	state.streak += 1;
 	if (config.enabled && !state.remindedThisTurn && state.streak >= config.steps) {
-		if (options.suppressReminder) return { kind: "silent", outcome, remind: false };
+		if (options.suppressReminder) return { kind: "silent", outcome, remind: false, continuation };
 		state.remindedThisTurn = true;
 		state.streak = 0;
-		return { kind: "silent", outcome, remind: true };
+		return { kind: "silent", outcome, remind: true, continuation };
 	}
-	return { kind: "silent", outcome, remind: false };
+	return { kind: "silent", outcome, remind: false, continuation };
 }
 
 export type SilenceModelInfo = {
@@ -238,18 +302,15 @@ export type SilenceOutcomeRecord = {
 	model?: SilenceModelInfo;
 };
 
-export type SilenceFailureRecord = {
-	kind: "failure";
-	error: string;
+export type SilenceContinuationRecord = {
+	kind: "continuation";
 	sessionId: string;
 	timestamp: string;
 	cwd: string;
-	steps: number;
-	source?: SilenceReminderTrigger;
 	model?: SilenceModelInfo;
 };
 
-export type SilenceLogRecord = SilenceReminderRecord | SilenceOutcomeRecord | SilenceFailureRecord;
+export type SilenceLogRecord = SilenceReminderRecord | SilenceOutcomeRecord | SilenceContinuationRecord;
 
 export function createSilenceReminderRecord(input: {
 	sessionId: string;
@@ -287,23 +348,17 @@ export function createSilenceOutcomeRecord(input: {
 	};
 }
 
-export function createSilenceFailureRecord(input: {
-	error: string;
+export function createSilenceContinuationRecord(input: {
 	sessionId: string;
 	timestamp: string;
 	cwd: string;
-	steps: number;
-	source?: SilenceReminderTrigger;
 	model?: SilenceModelInfo;
-}): SilenceFailureRecord {
+}): SilenceContinuationRecord {
 	return {
-		kind: "failure",
-		error: input.error,
+		kind: "continuation",
 		sessionId: input.sessionId,
 		timestamp: input.timestamp,
 		cwd: input.cwd,
-		steps: input.steps,
-		...(input.source ? { source: input.source } : {}),
 		...(input.model ? { model: input.model } : {}),
 	};
 }

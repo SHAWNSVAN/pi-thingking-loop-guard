@@ -76,7 +76,6 @@ export function harness({
 	const sentUserMessages: Array<{ content: any; options: any }> = [];
 	const statuses: Array<{ key: string; text: string | undefined }> = [];
 	let aborts = 0;
-	let nextSendFailure: unknown;
 	let branch: unknown[] = [];
 	const tui = { requestRender() {} } as unknown as TUI;
 	const components = new Map<string, ToolExecutionComponent>();
@@ -106,11 +105,6 @@ export function harness({
 		appendEntry: (type: string, data: unknown) => entries.push({ type, data }),
 		sendUserMessage: (content: any, options: any) => {
 			sentUserMessages.push({ content, options });
-			if (nextSendFailure !== undefined) {
-				const failure = nextSendFailure;
-				nextSendFailure = undefined;
-				return Promise.reject(failure);
-			}
 		},
 	} as unknown as ExtensionAPI;
 	compactTranscript(pi);
@@ -134,9 +128,6 @@ export function harness({
 		statuses,
 		get aborts() {
 			return aborts;
-		},
-		failNextSend: (error: unknown = new Error("send failed")) => {
-			nextSendFailure = error;
 		},
 		components,
 		/** Session entries pi replays on session_start (e.g. /compact-transcript toggles). */
