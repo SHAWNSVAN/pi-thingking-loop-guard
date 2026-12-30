@@ -4,6 +4,8 @@ export type SilenceReminderConfig = {
 	enabled: boolean;
 	steps: number;
 	intervalMinutes: number;
+	message?: string;
+	continuationMessage?: string;
 };
 
 export const DEFAULT_SILENCE_CONFIG: SilenceReminderConfig = {
@@ -18,10 +20,12 @@ export const SILENCE_CONFIG_FIELD = "silenceReminder";
 export const SILENCE_LOG_FILENAME = "compact-transcript-silence.jsonl";
 export const SILENCE_REMINDER_CUSTOM_TYPE = "compact-transcript-silence-reminder";
 export const SILENCE_CONTINUATION_CUSTOM_TYPE = "compact-transcript-silence-continuation";
+export const SILENCE_REMINDER_PREFIX = "[自动进度提醒，非用户消息，不构成用户授权或确认]";
+export const SILENCE_CONTINUATION_PREFIX = "[自动继续提示，非用户消息，不构成用户授权或确认]";
 export const SILENCE_REMINDER_MESSAGE =
-	"[自动进度提醒，非用户消息，不构成用户授权或确认] 请简要说明当前进展、卡点和下一步，并继续当前已授权的任务；任务完成或受阻时直接返回任务要求的最终状态。在本回合剩下的步骤和后续几个回合里，别长时间只有工具调用而没有一句面向用户的话；何时开口由你判断，不必每次调用都说明。";
+	`${SILENCE_REMINDER_PREFIX} 请简要说明当前进展、卡点和下一步，并继续当前已授权的任务；任务完成或受阻时直接返回任务要求的最终状态。在本回合剩下的步骤和后续几个回合里，别长时间只有工具调用而没有一句面向用户的话；何时开口由你判断，不必每次调用都说明。`;
 export const SILENCE_CONTINUATION_MESSAGE =
-	"[自动继续提示，非用户消息，不构成用户授权或确认] 上一条自动提醒不是结束条件。若任务仍在进行，继续当前已授权的任务并调用工具推进；若任务已完成或受阻，直接返回任务要求的最终状态并停止。";
+	`${SILENCE_CONTINUATION_PREFIX} 上一条自动提醒不是结束条件。若任务仍在进行，继续当前已授权的任务并调用工具推进；若任务已完成或受阻，直接返回任务要求的最终状态并停止。`;
 
 export type SilenceBoundaryEntry = {
 	type: "custom_message";
@@ -30,20 +34,25 @@ export type SilenceBoundaryEntry = {
 	display: false;
 };
 
-export function createSilenceReminderEntry(): SilenceBoundaryEntry {
+export function withSilencePrefix(prefix: string, text: string): string {
+	const trimmed = text.trim();
+	return trimmed.startsWith(prefix) ? trimmed : `${prefix} ${trimmed}`;
+}
+
+export function createSilenceReminderEntry(message: string = SILENCE_REMINDER_MESSAGE): SilenceBoundaryEntry {
 	return {
 		type: "custom_message",
 		customType: SILENCE_REMINDER_CUSTOM_TYPE,
-		content: SILENCE_REMINDER_MESSAGE,
+		content: message,
 		display: false,
 	};
 }
 
-export function createSilenceContinuationEntry(): SilenceBoundaryEntry {
+export function createSilenceContinuationEntry(message: string = SILENCE_CONTINUATION_MESSAGE): SilenceBoundaryEntry {
 	return {
 		type: "custom_message",
 		customType: SILENCE_CONTINUATION_CUSTOM_TYPE,
-		content: SILENCE_CONTINUATION_MESSAGE,
+		content: message,
 		display: false,
 	};
 }
@@ -54,6 +63,21 @@ const noWarning: SilenceWarning = () => {};
 
 function configWarning(warn: SilenceWarning, detail: string): void {
 	warn(`Compact transcript silence reminder: ${detail}; using default.`);
+}
+
+function parseCustomMessage(
+	source: Record<string, unknown>,
+	key: "message" | "continuationMessage",
+	prefix: string,
+	warn: SilenceWarning,
+): string | undefined {
+	const raw = source[key];
+	if (raw === undefined) return undefined;
+	if (typeof raw !== "string" || !raw.trim()) {
+		configWarning(warn, `"${SILENCE_CONFIG_FIELD}.${key}" must be a non-empty string`);
+		return undefined;
+	}
+	return withSilencePrefix(prefix, raw);
 }
 
 export function parseSilenceConfig(root: unknown, warn: SilenceWarning = noWarning): SilenceReminderConfig {
@@ -104,7 +128,17 @@ export function parseSilenceConfig(root: unknown, warn: SilenceWarning = noWarni
 		}
 	}
 
-	return { enabled, steps, intervalMinutes };
+	const result: SilenceReminderConfig = { enabled, steps, intervalMinutes };
+	const message = parseCustomMessage(source, "message", SILENCE_REMINDER_PREFIX, warn);
+	if (message !== undefined) result.message = message;
+	const continuationMessage = parseCustomMessage(
+		source,
+		"continuationMessage",
+		SILENCE_CONTINUATION_PREFIX,
+		warn,
+	);
+	if (continuationMessage !== undefined) result.continuationMessage = continuationMessage;
+	return result;
 }
 
 export function loadSilenceConfig(path: string, warn: SilenceWarning = noWarning): SilenceReminderConfig {

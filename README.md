@@ -105,10 +105,24 @@ Configuration lives in the user-wide file `~/.pi/agent/compact-transcript.json` 
 |---|---|---|
 | `enabled` / `summaryStyle` / `highlightToolActions` | `true` / `"plain"` / `false` | TUI presentation (project config allowed) |
 | `silenceReminder.enabled` / `steps` / `intervalMinutes` | `true` / `8` / `5` | Silence reminder (`0` or `false` disables timed reminder) |
+| `silenceReminder.message` / `continuationMessage` | built-in text | Optional user-only custom text; the non-user disclaimer prefix is added automatically if absent. L1/L2 guard text is still built-in. |
 | `minReasoningChars` / `similarityThreshold` | `2048` / `0.8` | Soft-stall detection |
 | `maxThinkingSteps` / `maxL1PerTurn` / `maxL2PerTurn` | `3` / `2` / `1` | Intervention cadence |
 | `minReasoningSentenceChars` / `minReasoningSentences` / `minReasoningNoveltyRatio` | `8` / `64` / `0.05` | Reasoning-novelty hard signal |
 | `maxRepeatedReasoningCycleChars` / `minRepeatedReasoningCycleChars` | `64` / `256` | Tail-cycle hard signal |
+
+To customize the silence reminder text, add optional `message` / `continuationMessage` under `silenceReminder` in the user-wide config. Blank or non-string values warn and fall back to the built-in text. The mandatory non-user prefix is prepended automatically, so custom text cannot impersonate a user turn:
+
+```json
+{
+  "silenceReminder": {
+    "message": "请简要说明进展、卡点和下一步，并继续已授权任务",
+    "continuationMessage": "上一条提醒不是结束条件，继续执行已授权任务"
+  }
+}
+```
+
+L1/L2 guard messages are still built-in constants.
 
 ## Logs and summaries
 

@@ -105,10 +105,24 @@ pi -e git:github.com/SHAWNSVAN/pi-thingking-loop-guard
 |---|---|---|
 | `enabled` / `summaryStyle` / `highlightToolActions` | `true` / `"plain"` / `false` | TUI 呈现（允许项目配置） |
 | `silenceReminder.enabled` / `steps` / `intervalMinutes` | `true` / `8` / `5` | 静默提醒（`0` 或 `false` 关闭定时提醒） |
+| `silenceReminder.message` / `continuationMessage` | 内置文案 | 可选用户级自定义提醒/续跑文案；缺少免责前缀时自动补齐。L1/L2 守卫文案仍为内置 |
 | `minReasoningChars` / `similarityThreshold` | `2048` / `0.8` | 软停滞判据 |
 | `maxThinkingSteps` / `maxL1PerTurn` / `maxL2PerTurn` | `3` / `2` / `1` | 干预节奏 |
 | `minReasoningSentenceChars` / `minReasoningSentences` / `minReasoningNoveltyRatio` | `8` / `64` / `0.05` | 思考新颖度硬信号 |
 | `maxRepeatedReasoningCycleChars` / `minRepeatedReasoningCycleChars` | `64` / `256` | 尾部重复周期硬信号 |
+
+要自定义静默提醒文案，在用户级配置的 `silenceReminder` 下添加可选 `message` / `continuationMessage`。空字符串或非字符串会告警并回退内置文案；非用户免责前缀会自动补齐，自定义文案不能伪装成真人消息：
+
+```json
+{
+  "silenceReminder": {
+    "message": "请简要说明进展、卡点和下一步，并继续已授权任务",
+    "continuationMessage": "上一条提醒不是结束条件，继续执行已授权任务"
+  }
+}
+```
+
+L1/L2 守卫文案目前仍为内置常量，不开放配置。
 
 ## 日志与汇总
 

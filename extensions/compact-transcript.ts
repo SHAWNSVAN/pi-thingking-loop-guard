@@ -1979,7 +1979,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 					}),
 					ctx,
 				);
-				silenceEntries.push(createSilenceReminderEntry());
+				silenceEntries.push(createSilenceReminderEntry(state.silenceConfig.message));
 				resetSilenceTimer();
 			}
 			if (silenceResult.continuation) {
@@ -1987,7 +1987,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 					createSilenceContinuationRecord({ sessionId, timestamp, cwd, model }),
 					ctx,
 				);
-				silenceEntries.push(createSilenceContinuationEntry());
+				silenceEntries.push(createSilenceContinuationEntry(state.silenceConfig.continuationMessage));
 			}
 		}
 		if (loopResult) {

@@ -1095,6 +1095,56 @@ test("silenceReminder.intervalMinutes config parsing, disabling, and invalid fal
 	assert.equal(moreWarnings.length, 1);
 });
 
+test("silenceReminder custom message fields are parsed and prefixed", () => {
+	const warnings: string[] = [];
+	const config = parseSilenceConfig({
+		silenceReminder: {
+			message: "自定义进度提醒",
+			continuationMessage: "[自动继续提示，非用户消息，不构成用户授权或确认] 自定义续跑",
+		},
+	}, (message) => warnings.push(message));
+	assert.equal(warnings.length, 0);
+	assert.equal(createSilenceReminderEntry(config.message).content,
+		"[自动进度提醒，非用户消息，不构成用户授权或确认] 自定义进度提醒");
+	assert.equal(createSilenceContinuationEntry(config.continuationMessage).content,
+		"[自动继续提示，非用户消息，不构成用户授权或确认] 自定义续跑");
+});
+
+test("invalid silenceReminder custom messages warn and fall back", () => {
+	const warnings: string[] = [];
+	const config = parseSilenceConfig({
+		silenceReminder: { message: "   ", continuationMessage: 42 },
+	}, (message) => warnings.push(message));
+	assert.equal(config.message, undefined);
+	assert.equal(config.continuationMessage, undefined);
+	assert.ok(warnings.some((message) => message.includes("silenceReminder.message")));
+	assert.ok(warnings.some((message) => message.includes("silenceReminder.continuationMessage")));
+	assert.equal(createSilenceReminderEntry(config.message).content, SILENCE_REMINDER_MESSAGE);
+	assert.equal(createSilenceContinuationEntry(config.continuationMessage).content, SILENCE_CONTINUATION_MESSAGE);
+});
+
+test("custom silence reminder and continuation reach boundary entries", async () => {
+	const h = await start({
+		silenceReminder: {
+			enabled: true,
+			steps: 1,
+			message: "只说关键结论",
+			continuationMessage: "继续推进",
+		},
+	});
+	try {
+		await h.emit("agent_start");
+		await emitStep(h, thinking());
+		assert.equal(reminderEntries(h)[0].content,
+			"[自动进度提醒，非用户消息，不构成用户授权或确认] 只说关键结论");
+		const continuation = await emitStep(h, visibleText("进展已说明"));
+		assert.equal(entriesOfType(continuation, SILENCE_CONTINUATION_CUSTOM_TYPE)[0].content,
+			"[自动继续提示，非用户消息，不构成用户授权或确认] 继续推进");
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
+
 test("extension loads and runs in an empty directory with no project files", async () => {
 	const h = await start(undefined, { cwd: emptyDir });
 	try {
