@@ -155,6 +155,8 @@ test("pure state machine counts thinking-only steps, resets on text and tool pro
 	assert.match(SILENCE_REMINDER_MESSAGE, /下一步/);
 	assert.match(SILENCE_REMINDER_MESSAGE, /已授权/);
 	assert.match(SILENCE_REMINDER_MESSAGE, /最终状态/);
+	assert.match(SILENCE_REMINDER_MESSAGE, /别长时间只有工具调用/);
+	assert.match(SILENCE_REMINDER_MESSAGE, /不必每次调用都说明/);
 	assert.ok(!SILENCE_REMINDER_MESSAGE.includes("无需等待确认"));
 	assert.ok(SILENCE_CONTINUATION_MESSAGE.startsWith("[自动继续提示，非用户消息，不构成用户授权或确认]"));
 	assert.match(SILENCE_CONTINUATION_MESSAGE, /不是结束条件/);

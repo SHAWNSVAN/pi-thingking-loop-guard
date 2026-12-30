@@ -19,7 +19,7 @@ export const SILENCE_LOG_FILENAME = "compact-transcript-silence.jsonl";
 export const SILENCE_REMINDER_CUSTOM_TYPE = "compact-transcript-silence-reminder";
 export const SILENCE_CONTINUATION_CUSTOM_TYPE = "compact-transcript-silence-continuation";
 export const SILENCE_REMINDER_MESSAGE =
-	"[自动进度提醒，非用户消息，不构成用户授权或确认] 请简要说明当前进展、卡点和下一步，并继续当前已授权的任务；任务完成或受阻时直接返回任务要求的最终状态。";
+	"[自动进度提醒，非用户消息，不构成用户授权或确认] 请简要说明当前进展、卡点和下一步，并继续当前已授权的任务；任务完成或受阻时直接返回任务要求的最终状态。在本回合剩下的步骤和后续几个回合里，别长时间只有工具调用而没有一句面向用户的话；何时开口由你判断，不必每次调用都说明。";
 export const SILENCE_CONTINUATION_MESSAGE =
 	"[自动继续提示，非用户消息，不构成用户授权或确认] 上一条自动提醒不是结束条件。若任务仍在进行，继续当前已授权的任务并调用工具推进；若任务已完成或受阻，直接返回任务要求的最终状态并停止。";
 
