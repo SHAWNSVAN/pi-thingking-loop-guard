@@ -119,8 +119,6 @@ export function harness({
 	};
 
 	return {
-		pi,
-		ctx,
 		emit,
 		entries,
 		notifications,
@@ -129,7 +127,6 @@ export function harness({
 		get aborts() {
 			return aborts;
 		},
-		components,
 		/** Session entries pi replays on session_start (e.g. /compact-transcript toggles). */
 		setBranch: (next: unknown[]) => {
 			branch = next;

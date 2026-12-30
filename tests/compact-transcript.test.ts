@@ -206,7 +206,6 @@ function mouseHarness() {
 	const emit = (name: string, event = {}) => handlers.get(name)!(event, ctx);
 	const tui = { requestRender() {} } as unknown as TUI;
 	return {
-		pi,
 		emit,
 		setEnabled: async (enabled: boolean) => {
 			configEntries = [{ type: "custom", customType: "compact-transcript-config", data: { enabled } }];

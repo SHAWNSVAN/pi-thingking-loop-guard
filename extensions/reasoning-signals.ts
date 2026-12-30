@@ -144,22 +144,6 @@ export type AssistantStep = {
 	thinking: string;
 };
 
-export function extractThinkingText(message: unknown): string {
-	if (!message || typeof message !== "object") return "";
-	const content = (message as { content?: unknown }).content;
-	if (typeof content === "string") return "";
-	if (!Array.isArray(content)) return "";
-	const parts: string[] = [];
-	for (const part of content) {
-		if (!part || typeof part !== "object") continue;
-		const block = part as Record<string, unknown>;
-		if (block.type === "thinking" && typeof block.thinking === "string") {
-			parts.push(block.thinking);
-		}
-	}
-	return parts.join("\n");
-}
-
 export function classifyAssistantStep(input: {
 	message?: unknown;
 	outcome?: unknown;

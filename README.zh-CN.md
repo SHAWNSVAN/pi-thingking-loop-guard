@@ -141,4 +141,4 @@ node scripts/summarize-loopguard.mjs [path-to-log]
 
 ## 环境与许可证
 
-需要 Pi（`@earendil-works/pi-coding-agent >=0.79.7` 和 `@earendil-works/pi-tui`）；开发与测试需要 Node.js 22+。MIT。
+需要 Pi（`@earendil-works/pi-coding-agent >=1.3.0` 和 `@earendil-works/pi-tui`）；开发与测试需要 Node.js 22+。MIT。

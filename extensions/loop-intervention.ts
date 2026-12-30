@@ -1,8 +1,6 @@
 import {
 	evaluateCompletedStep,
-	type HardSignalReason,
 	type ReasoningSignalConfig,
-	type SoftStallReason,
 } from "./reasoning-signals.ts";
 
 export type InterventionLevel = "L1" | "L2" | "L3";
@@ -86,8 +84,6 @@ export function markInterventionDelivered(state: LoopguardState, level: "L1" | "
 }
 
 export type LoopStepOutcome = {
-	hardReason?: HardSignalReason;
-	softReason?: SoftStallReason;
 	outcomes?: Array<{ level: "L1" | "L2"; gotProgress: boolean }>;
 	intervention?: InterventionAction;
 };
@@ -95,7 +91,6 @@ export type LoopStepOutcome = {
 export type InterventionAction =
 	| {
 			level: "L1" | "L2";
-			message: string;
 			reason: string;
 			queued: boolean;
 	  }
@@ -112,7 +107,6 @@ function queueOrReturnMessage(
 	if (state.promptActive) state.pendingMessages.push({ level, reason });
 	return {
 		level,
-		message: level === "L1" ? L1_STEER_MESSAGE : L2_REPORT_MESSAGE,
 		reason,
 		queued: state.promptActive,
 	};
@@ -153,9 +147,6 @@ export function processLoopguardStep(
 		},
 		config,
 	);
-	if (signals.hardReason) result.hardReason = signals.hardReason;
-	if (signals.softReason) result.softReason = signals.softReason;
-
 	if (signals.hardReason) {
 		state.softStalls = 0;
 		state.previousThinking = undefined;
@@ -225,8 +216,6 @@ export type LoopOutcomeRecord = {
 	cwd: string;
 	model?: LoopModelInfo;
 };
-
-export type LoopLogRecord = LoopInterventionRecord | LoopOutcomeRecord;
 
 export function createLoopInterventionRecord(input: {
 	level: InterventionLevel;

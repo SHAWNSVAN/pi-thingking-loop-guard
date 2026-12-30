@@ -7,7 +7,6 @@ import {
 	detectMaterialRestatement,
 	detectNoveltyHard,
 	evaluateCompletedStep,
-	extractThinkingText,
 	loadReasoningSignalConfig,
 	noveltyStats,
 	parseReasoningSignalConfig,
@@ -265,7 +264,6 @@ test("completed step classification ignores aborted, error, and non-assistant me
 		hasToolCall: true,
 		thinking: "First thought.",
 	});
-	assert.equal(extractThinkingText(message), "First thought.");
 	assert.equal(classifyAssistantStep({ message, outcome: "aborted" }).accepted, false);
 	assert.equal(classifyAssistantStep({ message: { ...message, stopReason: "error" } }).accepted, false);
 	assert.equal(classifyAssistantStep({ message: { role: "user", content: "hi" } }).accepted, false);

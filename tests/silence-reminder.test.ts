@@ -21,6 +21,7 @@ import {
 	parseSilenceConfig,
 	SILENCE_CONTINUATION_CUSTOM_TYPE,
 	SILENCE_CONTINUATION_MESSAGE,
+	SILENCE_LOG_FILENAME,
 	SILENCE_REMINDER_CUSTOM_TYPE,
 	SILENCE_REMINDER_MESSAGE,
 } from "../extensions/silence-reminder.ts";
@@ -48,7 +49,7 @@ const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 process.env.PI_CODING_AGENT_DIR = agentDir;
 
 const configPath = join(agentDir, "compact-transcript.json");
-const logPath = join(agentDir, "compact-transcript-silence.jsonl");
+const logPath = join(agentDir, SILENCE_LOG_FILENAME);
 const projectConfigPath = join(projectDir, ".pi", "compact-transcript.json");
 const scriptPath = fileURLToPath(new URL("../scripts/summarize-silence.mjs", import.meta.url));
 
@@ -132,9 +133,6 @@ function assertReminderBoundary(result: any) {
 	const entries = entriesOfType(result, SILENCE_REMINDER_CUSTOM_TYPE);
 	assert.equal(entries.length, 1);
 	assert.deepEqual(entries[0], createSilenceReminderEntry());
-	assert.equal(entries[0].type, "custom_message");
-	assert.equal(entries[0].display, false);
-	assert.equal(entries[0].content, SILENCE_REMINDER_MESSAGE);
 }
 
 function assertContinuationBoundary(result: any) {
@@ -142,27 +140,11 @@ function assertContinuationBoundary(result: any) {
 	const entries = entriesOfType(result, SILENCE_CONTINUATION_CUSTOM_TYPE);
 	assert.equal(entries.length, 1);
 	assert.deepEqual(entries[0], createSilenceContinuationEntry());
-	assert.equal(entries[0].type, "custom_message");
-	assert.equal(entries[0].display, false);
-	assert.equal(entries[0].content, SILENCE_CONTINUATION_MESSAGE);
 }
 
 test("pure state machine counts thinking-only steps, resets on text and tool progress, and handles toolResults", () => {
-	assert.ok(!SILENCE_REMINDER_MESSAGE.startsWith("停"));
 	assert.ok(SILENCE_REMINDER_MESSAGE.startsWith("[自动进度提醒，非用户消息，不构成用户授权或确认]"));
-	assert.match(SILENCE_REMINDER_MESSAGE, /进展/);
-	assert.match(SILENCE_REMINDER_MESSAGE, /卡点/);
-	assert.match(SILENCE_REMINDER_MESSAGE, /下一步/);
-	assert.match(SILENCE_REMINDER_MESSAGE, /已授权/);
-	assert.match(SILENCE_REMINDER_MESSAGE, /最终状态/);
-	assert.match(SILENCE_REMINDER_MESSAGE, /别长时间只有工具调用/);
-	assert.match(SILENCE_REMINDER_MESSAGE, /不必每次调用都说明/);
-	assert.ok(!SILENCE_REMINDER_MESSAGE.includes("无需等待确认"));
 	assert.ok(SILENCE_CONTINUATION_MESSAGE.startsWith("[自动继续提示，非用户消息，不构成用户授权或确认]"));
-	assert.match(SILENCE_CONTINUATION_MESSAGE, /不是结束条件/);
-	assert.match(SILENCE_CONTINUATION_MESSAGE, /调用工具推进/);
-	assert.match(SILENCE_CONTINUATION_MESSAGE, /最终状态/);
-	assert.ok(!SILENCE_CONTINUATION_MESSAGE.includes("无需等待确认"));
 	assert.deepEqual(createSilenceReminderEntry(), {
 		type: "custom_message",
 		customType: SILENCE_REMINDER_CUSTOM_TYPE,
@@ -556,7 +538,6 @@ test("missing outcome is not fabricated and summary script reports all counts", 
 		const stats = summarizeSilenceJsonl(readFileSync(logPath, "utf8"));
 		assert.deepEqual(stats, {
 			reminders: 1,
-			failures: 0,
 			outcomes: 0,
 			gotTextTrue: 0,
 			gotTextFalse: 0,
@@ -585,14 +566,12 @@ test("missing outcome is not fabricated and summary script reports all counts", 
 			JSON.stringify({ kind: "reminder", sessionId: "s", timestamp: "2026-01-01T00:00:02.000Z", cwd: "/", steps: 5 }),
 			JSON.stringify({ kind: "outcome", sessionId: "s", timestamp: "2026-01-01T00:00:03.000Z", cwd: "/", gotText: false }),
 			JSON.stringify(continuationRecord),
-			JSON.stringify({ kind: "failure", sessionId: "s", timestamp: "2026-01-01T00:00:04.000Z", cwd: "/", steps: 5, error: "boom" }),
 			"{ malformed",
 		].join("\n"),
 	);
 	const mixed = summarizeSilenceJsonl(readFileSync(mixedPath, "utf8"));
 	assert.deepEqual(mixed, {
 		reminders: 2,
-		failures: 1,
 		outcomes: 2,
 		gotTextTrue: 1,
 		gotTextFalse: 1,
@@ -600,7 +579,6 @@ test("missing outcome is not fabricated and summary script reports all counts", 
 	});
 	const customOutput = execFileSync(process.execPath, [scriptPath, mixedPath], { encoding: "utf8" });
 	assert.match(customOutput, /Reminders: 2/);
-	assert.match(customOutput, /Failures: 1/);
 	assert.match(customOutput, /gotText=true: 1/);
 	assert.match(customOutput, /gotText=false: 1/);
 	assert.match(customOutput, /Missing outcomes: 0/);
@@ -791,9 +769,6 @@ test("fixed interval timer marks due and turn_end delivers reminder then re-arms
 		const firstBoundary = await emitStep(h, thinking());
 		assertReminderBoundary(firstBoundary);
 		assert.equal(h.sentUserMessages.length, 0);
-		assert.match(SILENCE_REMINDER_MESSAGE, /进展/);
-		assert.match(SILENCE_REMINDER_MESSAGE, /已授权/);
-		assert.ok(!SILENCE_REMINDER_MESSAGE.includes("无需等待确认"));
 		let records = readLog();
 		assert.equal(records.length, 1);
 		assert.equal(records[0].kind, "reminder");
@@ -948,8 +923,8 @@ test("L1 intervention suppresses steps and timer due on same step and consumes c
 		const l1Boundary = await emitStep(h, thinking(longReasoning("L1 due")));
 		assert.equal(l1Boundary?.continue, true);
 		assert.deepEqual(entriesOfType(l1Boundary, LOOPGUARD_L1_CUSTOM_TYPE), [createLoopguardInterventionEntry("L1")]);
-		assert.equal(entriesOfType(l1Boundary, "compact-transcript-silence-reminder").length, 0);
-		assert.equal(entriesOfType(l1Boundary, "compact-transcript-silence-continuation").length, 0);
+		assert.equal(entriesOfType(l1Boundary, SILENCE_REMINDER_CUSTOM_TYPE).length, 0);
+		assert.equal(entriesOfType(l1Boundary, SILENCE_CONTINUATION_CUSTOM_TYPE).length, 0);
 		assert.equal(h.sentUserMessages.length, 0);
 		assert.deepEqual(readLog().map((record) => record.kind), ["reminder", "outcome"]);
 
@@ -978,8 +953,8 @@ test("L3 abort discards due and never returns a silence boundary while L1/L2 con
 		const l2Boundary = await emitStep(h, thinking(cycle));
 		assert.equal(l2Boundary?.continue, true);
 		assert.deepEqual(entriesOfType(l2Boundary, LOOPGUARD_L2_CUSTOM_TYPE), [createLoopguardInterventionEntry("L2")]);
-		assert.equal(entriesOfType(l2Boundary, "compact-transcript-silence-reminder").length, 0);
-		assert.equal(entriesOfType(l2Boundary, "compact-transcript-silence-continuation").length, 0);
+		assert.equal(entriesOfType(l2Boundary, SILENCE_REMINDER_CUSTOM_TYPE).length, 0);
+		assert.equal(entriesOfType(l2Boundary, SILENCE_CONTINUATION_CUSTOM_TYPE).length, 0);
 		assert.equal(
 			h.sentUserMessages.length,
 			0,

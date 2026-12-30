@@ -62,7 +62,6 @@ const SPLIT_SEPARATOR = " │ ";
 const MIN_LINE_NUMBER_WIDTH = 2;
 const MAX_INLINE_DIFF_LINE_LENGTH = 700;
 
-const CANONICAL_LINE_PATTERN = /^([+\- ])(\s*\d+)\|(.*)$/;
 const LEGACY_LINE_PATTERN = /^([+\- ])(\s*\d+)\s(.*)$/;
 const HUNK_HEADER_PATTERN = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@(.*)$/;
 const INLINE_TOKEN_PATTERN = /(\s+|[A-Za-z0-9_]+|[^A-Za-z0-9_\s])/g;
@@ -118,7 +117,7 @@ function classifyMetaLine(raw: string): DiffMetaEntry["kind"] {
 }
 
 function parseDiffLine(line: string): { lineKind: DiffLineKind; lineNumber: string; content: string } | null {
-	const matched = line.match(CANONICAL_LINE_PATTERN) ?? line.match(LEGACY_LINE_PATTERN);
+	const matched = line.match(LEGACY_LINE_PATTERN);
 	if (!matched) {
 		return null;
 	}
@@ -788,14 +787,6 @@ function parseRenderableDiff(diffText: unknown): ParsedDiff | null {
 
 export function isRenderableDiff(diffText: unknown): diffText is string {
 	return parseRenderableDiff(diffText) !== null;
-}
-
-export function renderStructuredDiff(diffText: string, width: number, theme: DiffTheme): string[] | null {
-	const parsed = parseRenderableDiff(diffText);
-	if (!parsed) {
-		return null;
-	}
-	return renderParsedDiff(parsed, width, theme);
 }
 
 export function createStructuredDiffComponent(diffText: string, theme: DiffTheme): Component {

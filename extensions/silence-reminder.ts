@@ -310,8 +310,6 @@ export type SilenceContinuationRecord = {
 	model?: SilenceModelInfo;
 };
 
-export type SilenceLogRecord = SilenceReminderRecord | SilenceOutcomeRecord | SilenceContinuationRecord;
-
 export function createSilenceReminderRecord(input: {
 	sessionId: string;
 	timestamp: string;

@@ -141,4 +141,4 @@ Behavior reference only (not a dependency): [argszero/cordis-plugin-thinking-loo
 
 ## Requirements and license
 
-Pi with `@earendil-works/pi-coding-agent >=0.79.7` and `@earendil-works/pi-tui`; Node.js 22+ for development and tests. MIT.
+Pi with `@earendil-works/pi-coding-agent >=1.3.0` and `@earendil-works/pi-tui`; Node.js 22+ for development and tests. MIT.

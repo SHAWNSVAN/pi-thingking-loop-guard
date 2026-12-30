@@ -56,9 +56,6 @@ import {
 } from "./reasoning-signals.ts";
 import { createStructuredDiffComponent, isRenderableDiff } from "./structured-diff.ts";
 
-// Older versions of this extension wrote a footer status under this key; it is
-// kept only to clear that status once per session for users upgrading in place.
-const STATUS_KEY = "compact-transcript";
 const CONFIG_ENTRY_TYPE = "compact-transcript-config";
 const SUMMARY_ENTRY_TYPE = "compact-transcript-summary";
 
@@ -253,17 +250,6 @@ function getState(): RuntimeState {
 		thoughtDurations: new Map(),
 	};
 	const runtimeState = globalWithState[STATE_KEY]!;
-	// /reload keeps the global object alive; initialize fields added by newer
-	// versions when an older extension instance created the state object.
-	runtimeState.config = normalizeConfig(runtimeState.config);
-	runtimeState.silenceConfig ??= { ...DEFAULT_SILENCE_CONFIG };
-	runtimeState.silenceState ??= createSilenceState();
-	runtimeState.silenceTimerEpoch ??= 0;
-	runtimeState.reasoningConfig ??= { ...DEFAULT_REASONING_SIGNAL_CONFIG };
-	runtimeState.loopState ??= createLoopguardState();
-	runtimeState.thinkingHidden ??= true;
-	runtimeState.thoughtStartedAt ??= new Map();
-	runtimeState.thoughtDurations ??= new Map();
 	return runtimeState;
 }
 
@@ -1621,8 +1607,7 @@ function silenceIntervalMs(): number {
 	return minutes * SILENCE_INTERVAL_MINUTE_MS;
 }
 
-function resetSilenceTimer(pi: ExtensionAPI, ctx: ExtensionContext, expectedEpoch = state.silenceTimerEpoch): void {
-	if (expectedEpoch !== state.silenceTimerEpoch) return;
+function resetSilenceTimer(): void {
 	state.silenceTimerEpoch += 1;
 	clearSilenceTimer();
 	if (!state.agentActive || state.loopState.promptActive) return;
@@ -1854,8 +1839,6 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		state.toolComponents = new Set();
 		state.assistantComponents = new Set();
 		ctx.ui.setWorkingMessage();
-		// Clear any footer status left behind by pre-0.4 versions of this extension.
-		ctx.ui.setStatus(STATUS_KEY, undefined);
 		ctx.ui.setStatus(LOOPGUARD_STATUS_KEY, undefined);
 
 		if (event.reason === "startup") {
@@ -1871,15 +1854,14 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		state.agentActive = false;
 		clearCurrentThought();
 		stopBlinkTimer();
-		ctx.ui.setStatus(STATUS_KEY, undefined);
 		ctx.ui.setStatus(LOOPGUARD_STATUS_KEY, undefined);
 		ctx.ui.setWorkingMessage();
 	});
 
-	pi.on("input", (event, ctx) => {
+	pi.on("input", (event) => {
 		if (event.source === "extension") return;
 		discardSilenceTimerDue(state.silenceState);
-		resetSilenceTimer(pi, ctx);
+		resetSilenceTimer();
 	});
 
 	pi.on("message_start", (event, _ctx) => {
@@ -1887,21 +1869,21 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		if (event.message?.role === "assistant" || event.message?.role === "user") clearCurrentThought();
 	});
 
-	pi.on("message_end", (event, ctx) => {
+	pi.on("message_end", (event) => {
 		if (event.message?.role === "assistant") {
 			attachFinalThoughtDurations(event.message);
 			clearCurrentThought();
 		}
 		if (event.message?.role !== "user") return;
 		discardSilenceTimerDue(state.silenceState);
-		resetSilenceTimer(pi, ctx);
+		resetSilenceTimer();
 	});
 
 	pi.on("before_agent_start", (_event, ctx) => {
 		beginTopLevelTurn(state.silenceState);
 		beginTopLevelLoopguardTurn(state.loopState);
 		flushQueuedInterventions(state.loopState);
-		resetSilenceTimer(pi, ctx);
+		resetSilenceTimer();
 		ctx.ui.setStatus(LOOPGUARD_STATUS_KEY, undefined);
 	});
 
@@ -1911,7 +1893,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		clearCurrentThought();
 		resetToolRun();
 		state.runStats = newRunStats();
-		if (state.silenceTimer === undefined) resetSilenceTimer(pi, ctx);
+		if (state.silenceTimer === undefined) resetSilenceTimer();
 	});
 
 	pi.on("agent_end", (_event, _ctx) => {
@@ -1998,7 +1980,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 					ctx,
 				);
 				silenceEntries.push(createSilenceReminderEntry());
-				resetSilenceTimer(pi, ctx);
+				resetSilenceTimer();
 			}
 			if (silenceResult.continuation) {
 				appendSilenceLog(
@@ -2072,7 +2054,7 @@ export default function compactTranscript(pi: ExtensionAPI) {
 				markInterventionDelivered(state.loopState, intervention.level);
 				loopEntries.push(createLoopguardInterventionEntry(intervention.level));
 			}
-			if (loopEntries.length > 0) resetSilenceTimer(pi, ctx);
+			if (loopEntries.length > 0) resetSilenceTimer();
 		}
 		return combineBoundary(event, loopEntries.length > 0 ? loopEntries : silenceEntries);
 	});
@@ -2085,10 +2067,10 @@ export default function compactTranscript(pi: ExtensionAPI) {
 		discardSilenceContinuation(state.silenceState);
 	});
 
-	pi.on("ui_prompt_end", async (_event, ctx) => {
+	pi.on("ui_prompt_end", async (_event, _ctx) => {
 		setLoopguardPromptActive(state.loopState, false);
 		state.silenceState.streak = 0;
-		if (state.agentActive) resetSilenceTimer(pi, ctx);
+		if (state.agentActive) resetSilenceTimer();
 	});
 
 	pi.on("message_update", (event, ctx) => {

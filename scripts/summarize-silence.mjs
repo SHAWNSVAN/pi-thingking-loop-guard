@@ -14,7 +14,6 @@ export function resolveSilenceLogPath(arg, env = process.env) {
 
 export function summarizeSilenceJsonl(text) {
 	let reminders = 0;
-	let failures = 0;
 	let gotTextTrue = 0;
 	let gotTextFalse = 0;
 	for (const line of String(text).split(/\r?\n/)) {
@@ -28,8 +27,6 @@ export function summarizeSilenceJsonl(text) {
 		if (!record || typeof record !== "object" || Array.isArray(record)) continue;
 		if (record.kind === "reminder") {
 			reminders += 1;
-		} else if (record.kind === "failure") {
-			failures += 1;
 		} else if (record.kind === "outcome") {
 			if (record.gotText === true) gotTextTrue += 1;
 			else if (record.gotText === false) gotTextFalse += 1;
@@ -38,7 +35,6 @@ export function summarizeSilenceJsonl(text) {
 	const outcomes = gotTextTrue + gotTextFalse;
 	return {
 		reminders,
-		failures,
 		outcomes,
 		gotTextTrue,
 		gotTextFalse,
@@ -49,7 +45,6 @@ export function summarizeSilenceJsonl(text) {
 export function formatSilenceSummary(stats) {
 	return [
 		`Reminders: ${stats.reminders}`,
-		`Failures: ${stats.failures}`,
 		`Outcomes: ${stats.outcomes}`,
 		`  gotText=true: ${stats.gotTextTrue}`,
 		`  gotText=false: ${stats.gotTextFalse}`,

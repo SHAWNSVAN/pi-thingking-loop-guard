@@ -3,9 +3,9 @@ import test from "node:test";
 import { ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, Text, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import {
+	createStructuredDiffComponent,
 	isRenderableDiff,
 	parseDiff,
-	renderStructuredDiff,
 	resolveDiffPresentationMode,
 } from "../extensions/structured-diff.ts";
 import { harness } from "./helpers.ts";
@@ -29,6 +29,10 @@ function plain(lines: string[]): string[] {
 	return lines.map((line) => stripTerminalSequences(line));
 }
 
+function renderDiff(diffText: string, width: number, theme: typeof tagDiffTheme): string[] {
+	return createStructuredDiffComponent(diffText, theme).render(width);
+}
+
 function assertLinesFit(lines: string[], width: number) {
 	for (const line of lines) {
 		assert.ok(visibleWidth(line) <= width, `line exceeds width ${width}: ${JSON.stringify(line)}`);
@@ -47,7 +51,7 @@ test("width bands select split, unified, compact, and summary layouts", () => {
 	assert.equal(resolveDiffPresentationMode(7), "summary");
 	assert.equal(resolveDiffPresentationMode(4), "summary");
 
-	const split = renderStructuredDiff(sampleDiff, 140, tagDiffTheme)!;
+	const split = renderDiff(sampleDiff, 140, tagDiffTheme);
 	assert.ok(split.length > 0);
 	assertLinesFit(split, 140);
 	const splitPlain = split.map((line) => stripTerminalSequences(line));
@@ -62,7 +66,7 @@ test("width bands select split, unified, compact, and summary layouts", () => {
 	assert.match(splitLine.slice(0, separator), /-\s+1\s+const value = 1;/);
 	assert.match(splitLine.slice(separator), /\+\s+1\s+const value = 2;/);
 
-	const unified = renderStructuredDiff(sampleDiff, 60, tagDiffTheme)!;
+	const unified = renderDiff(sampleDiff, 60, tagDiffTheme);
 	assert.ok(unified.length > 0);
 	assertLinesFit(unified, 60);
 	const unifiedPlain = unified.map((line) => stripTerminalSequences(line));
@@ -70,14 +74,14 @@ test("width bands select split, unified, compact, and summary layouts", () => {
 	assert.ok(unifiedPlain.some((line) => line.includes("+") && line.includes("const value = 2;")));
 	assert.ok(unifiedPlain.every((line) => !line.includes("│")), "width 60 is unified");
 
-	const compact = renderStructuredDiff(sampleDiff, 12, tagDiffTheme)!;
+	const compact = renderDiff(sampleDiff, 12, tagDiffTheme);
 	assert.ok(compact.length > 0);
 	assertLinesFit(compact, 12);
 	const compactPlain = compact.map((line) => stripTerminalSequences(line));
 	assert.ok(compactPlain.every((line) => !line.includes("│")));
 	assert.ok(compactPlain.some((line) => line.includes("+")) && compactPlain.some((line) => line.includes("-")));
 
-	const summary = renderStructuredDiff(sampleDiff, 4, tagDiffTheme)!;
+	const summary = renderDiff(sampleDiff, 4, tagDiffTheme);
 	assert.equal(summary.length, 1);
 	assertLinesFit(summary, 4);
 	assert.equal(stripTerminalSequences(summary[0]), "diff");
@@ -96,19 +100,19 @@ test("unified and split lines keep Pi line numbers", () => {
 		],
 	);
 
-	const unified = renderStructuredDiff(sampleDiff, 60, tagDiffTheme)!.map((line) => stripTerminalSequences(line));
+	const unified = renderDiff(sampleDiff, 60, tagDiffTheme).map((line) => stripTerminalSequences(line));
 	assert.ok(unified.some((line) => /^-\s*1 const value = 1;$/.test(line)), "removed line shows its old number");
 	assert.ok(unified.some((line) => /^\+\s*1 const value = 2;$/.test(line)), "added line shows its new number");
 	assert.ok(unified.some((line) => /^\s*2 keep this line$/.test(line)), "context line shows its number");
 
 	const legacy = "  7 zeta\n- 8 old\n+ 8 new\n  9 omega";
-	const legacyUnified = renderStructuredDiff(legacy, 60, tagDiffTheme)!.map((line) => stripTerminalSequences(line));
+	const legacyUnified = renderDiff(legacy, 60, tagDiffTheme).map((line) => stripTerminalSequences(line));
 	assert.ok(legacyUnified.some((line) => /^\s*7 zeta$/.test(line)));
 	assert.ok(legacyUnified.some((line) => /^\s*9 omega$/.test(line)));
 });
 
 test("changed tokens get word-level emphasis while unchanged tokens stay plain", () => {
-	const unified = renderStructuredDiff(sampleDiff, 60, tagDiffTheme)!;
+	const unified = renderDiff(sampleDiff, 60, tagDiffTheme);
 	const findRaw = (lines: string[], needle: string) => {
 		const index = lines.findIndex((line) => stripTerminalSequences(line).includes(needle));
 		return lines[index]!;
@@ -120,7 +124,7 @@ test("changed tokens get word-level emphasis while unchanged tokens stay plain",
 	assert.ok(added.includes(`${INVERSE_START}2${INVERSE_END}`));
 	assert.ok(!context.includes(INVERSE_START));
 
-	const split = renderStructuredDiff(sampleDiff, 140, tagDiffTheme)!;
+	const split = renderDiff(sampleDiff, 140, tagDiffTheme);
 	const splitRow = findRaw(split, "const value = 1;");
 	assert.ok(splitRow.includes(`${INVERSE_START}1${INVERSE_END}`));
 	assert.ok(splitRow.includes(`${INVERSE_START}2${INVERSE_END}`));
@@ -129,12 +133,12 @@ test("changed tokens get word-level emphasis while unchanged tokens stay plain",
 test("overlong lines clamp to the requested width", () => {
 	const longDiff = `- 1 ${"left ".repeat(40)}\n+ 1 ${"right ".repeat(40)}`;
 	const width = 40;
-	const rendered = renderStructuredDiff(longDiff, width, tagDiffTheme)!;
+	const rendered = renderDiff(longDiff, width, tagDiffTheme);
 	assert.ok(rendered.length > 0);
 	assertLinesFit(rendered, width);
 	assert.ok(rendered.every((line) => visibleWidth(line) <= width));
 
-	const splitRendered = renderStructuredDiff(longDiff, 140, tagDiffTheme)!;
+	const splitRendered = renderDiff(longDiff, 140, tagDiffTheme);
 	assertLinesFit(splitRendered, 140);
 });
 
@@ -143,7 +147,7 @@ test("expanded diff caps output at 30 lines with a visible omission hint", () =>
 		"@@ -1,40 +1,40 @@",
 		...Array.from({ length: 40 }, (_, index) => `+ ${index + 1} added line ${index + 1}`),
 	].join("\n");
-	const rendered = renderStructuredDiff(manyLines, 60, tagDiffTheme)!;
+	const rendered = renderDiff(manyLines, 60, tagDiffTheme);
 	assert.ok(rendered.length <= 30, `expected at most 30 lines, got ${rendered.length}`);
 	assert.ok(rendered.length === 30, "large diffs fill the cap");
 	const hint = stripTerminalSequences(rendered[rendered.length - 1] ?? "");
@@ -152,7 +156,7 @@ test("expanded diff caps output at 30 lines with a visible omission hint", () =>
 	assert.match(renderedText, /more diff line|more line|\+\d+/, "omission hint states hidden lines remain");
 	assert.doesNotMatch(renderedText, /added line 35/);
 
-	const short = renderStructuredDiff(sampleDiff, 60, tagDiffTheme)!;
+	const short = renderDiff(sampleDiff, 60, tagDiffTheme);
 	assert.ok(short.every((line) => !stripTerminalSequences(line).includes("more diff line")));
 });
 
@@ -165,9 +169,9 @@ test("missing, empty, and malformed diffs are not renderable", () => {
 	assert.equal(isRenderableDiff("@@ -1 +1 @@"), false);
 	assert.equal(isRenderableDiff(sampleDiff), true);
 
-	assert.equal(renderStructuredDiff("", 60, tagDiffTheme), null);
-	assert.equal(renderStructuredDiff("not a diff at all", 60, tagDiffTheme), null);
-	assert.equal(renderStructuredDiff("@@ -1 +1 @@", 60, tagDiffTheme), null);
+	assert.deepEqual(renderDiff("", 60, tagDiffTheme), []);
+	assert.deepEqual(renderDiff("not a diff at all", 60, tagDiffTheme), []);
+	assert.deepEqual(renderDiff("@@ -1 +1 @@", 60, tagDiffTheme), []);
 });
 
 function seamHarness() {

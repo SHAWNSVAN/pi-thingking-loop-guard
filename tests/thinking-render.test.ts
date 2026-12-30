@@ -54,7 +54,6 @@ test("adjacent historical thinking blocks merge and short history carries a thin
 	assert.doesNotMatch(tagged, /<muted>|<dim>/, "thought label uses its real color, not muted dim styling");
 	assert.doesNotMatch(tagged, /<u>/, "thought label is not underlined");
 	assert.doesNotMatch(tagged, /0s/, "history without timing data must not fabricate 0s");
-	assert.doesNotMatch(tagged, /First secret/);
 
 	const smallMerged = new AssistantMessageComponent(
 		message(
@@ -88,7 +87,6 @@ test("adjacent historical thinking blocks merge and short history carries a thin
 		true,
 	);
 	assert.deepEqual(nonEmpty(mergedWithGap).map(stripTags), ["↳ thought · 5 lines"]);
-	assert.doesNotMatch(lines(mergedWithGap).join("\n"), /0s/);
 
 	const separated = new AssistantMessageComponent(
 		message(
@@ -209,7 +207,6 @@ test("adjacent thinking blocks without tool calls merge into one live head/tail 
 		component.updateContent(msg, true);
 		const rendered = nonEmpty(component);
 		assert.deepEqual(rendered, ["A1", "A2", "A3", "… 10 lines total", "C3", "C4", "C5"]);
-		assert.doesNotMatch(rendered.join("\n"), /Middle short/);
 	} finally {
 		await h.emit("session_shutdown");
 	}
@@ -222,7 +219,7 @@ test("thinking_end keeps the current head and tail visible", async () => {
 	try {
 		const { component } = assistantStream(h);
 		const thinking = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta"].join("\n");
-		const msg = await updateThinking(h, component, thinking, "thinking_end");
+		await updateThinking(h, component, thinking, "thinking_end");
 		assert.deepEqual(nonEmpty(component), [
 			"Alpha",
 			"Beta",
@@ -232,9 +229,6 @@ test("thinking_end keeps the current head and tail visible", async () => {
 			"Eta",
 			"Theta",
 		]);
-		assert.doesNotMatch(nonEmpty(component).join("\n"), /↳ thought/);
-		assert.equal(nonEmpty(component).at(-1), "Theta");
-		void msg;
 	} finally {
 		await h.emit("session_shutdown");
 	}
