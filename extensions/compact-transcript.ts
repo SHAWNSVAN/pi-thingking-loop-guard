@@ -6,7 +6,7 @@ import {
 	getMarkdownTheme,
 	ToolExecutionComponent,
 } from "@earendil-works/pi-coding-agent";
-import { type Component, Markdown, MouseRegion, parseColor, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { type Component, Markdown, MouseRegion, parseColor, Spacer, Text, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -1069,6 +1069,29 @@ function cachedLines(lines: string[], ellipsis: string, paddingX = 0): Component
 	};
 }
 
+function cachedWrappedLines(lines: string[], paddingX = 0): Component {
+	let cachedWidth = -1;
+	let cached: string[] = [];
+	return {
+		render(width: number) {
+			if (width !== cachedWidth) {
+				cachedWidth = width;
+				const safeWidth = Math.max(0, width);
+				const pad = Math.max(0, Math.min(safeWidth, Math.floor(paddingX)));
+				const indent = " ".repeat(pad);
+				const contentWidth = Math.max(0, safeWidth - pad);
+				cached = lines.flatMap((line) =>
+					contentWidth === 0 ? [indent] : wrapTextWithAnsi(line, contentWidth).map((part) => indent + part),
+				);
+			}
+			return cached;
+		},
+		invalidate() {
+			cachedWidth = -1;
+		},
+	};
+}
+
 function cachedLine(text: string, ellipsis: string, paddingX = 0): Component {
 	return cachedLines([text], ellipsis, paddingX);
 }
@@ -1401,20 +1424,20 @@ function patchAssistantMessageComponent() {
 						const activeLines = hidden
 							? currentThoughtLinesFrom(lines, theme)
 							: lines.map((line) => paint(theme, "thinkingText", line));
-						addThinkingChild(cachedLines(activeLines, ellipsis, paddingX), runIndex, hidden);
+						addThinkingChild(cachedWrappedLines(activeLines, paddingX), runIndex, hidden);
 					} else if (!hidden) {
 						const expandedLines =
 							lines.length <= 3
 								? shortThoughtLines(lines, theme)
 								: lines.map((line) => paint(theme, "thinkingText", line));
 						addThinkingChild(
-							cachedLines(expandedLines, ellipsis, paddingX),
+							cachedWrappedLines(expandedLines, paddingX),
 							runIndex,
 							hidden,
 						);
 					} else if (lines.length <= 3) {
 						addThinkingChild(
-							cachedLines(shortThoughtLines(lines, theme), ellipsis, paddingX),
+							cachedWrappedLines(shortThoughtLines(lines, theme), paddingX),
 							runIndex,
 							hidden,
 						);

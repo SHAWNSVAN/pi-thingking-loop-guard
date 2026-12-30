@@ -31,6 +31,20 @@ test("hidden thinking folds longer history and marks short history", async () =>
 	assert.ok(render(thinkingOnly).some((line) => line.trim() === "Secret plan"));
 });
 
+test("long thinking line wraps instead of being ellipsized", async () => {
+	const h = harness();
+	await h.startSession();
+	const longLine = "First line " + "a".repeat(140);
+	const output = render(new AssistantMessageComponent(
+		message({ type: "thinking", thinking: longLine }),
+		true,
+	));
+	assert.ok(output.some((line) => line.includes("First line")), "start of line visible");
+	assert.ok(!output.some((line) => line.includes("…")), "no ellipsis in an expanded thinking block");
+	const joined = output.join("\n").replace(/\s+/g, "");
+	assert.ok(joined.includes("a".repeat(140)), "entire long line is visible across wrapped rows");
+});
+
 test("commentary before tool calls gets the rail; final answers do not", async () => {
 	const h = harness();
 	await h.startSession();
