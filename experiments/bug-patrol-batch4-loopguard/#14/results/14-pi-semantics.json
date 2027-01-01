@@ -1,0 +1,44 @@
+{
+  "checkedAt": "2027-01-01T18:32:54.808Z",
+  "piCodingAgentVersion": "1.11.0",
+  "command": "for i in 1 2 3 4 5; do printf \"line-%s\\n\" \"$i\"; sleep 0.12; done",
+  "updates": [
+    {
+      "atMs": 0,
+      "text": null,
+      "details": null
+    },
+    {
+      "atMs": 4,
+      "text": "line-1\n",
+      "details": {}
+    },
+    {
+      "atMs": 131,
+      "text": "line-1\nline-2\n",
+      "details": {}
+    },
+    {
+      "atMs": 258,
+      "text": "line-1\nline-2\nline-3\n",
+      "details": {}
+    },
+    {
+      "atMs": 384,
+      "text": "line-1\nline-2\nline-3\nline-4\n",
+      "details": {}
+    },
+    {
+      "atMs": 510,
+      "text": "line-1\nline-2\nline-3\nline-4\nline-5\n",
+      "details": {}
+    }
+  ],
+  "finalText": "line-1\nline-2\nline-3\nline-4\nline-5\n",
+  "checks": {
+    "initialEmptyUpdate": true,
+    "cumulativeNotDelta": true,
+    "finalEqualsLastSnapshot": true,
+    "updateCount": 6
+  }
+}

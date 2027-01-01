@@ -1,0 +1,430 @@
+{
+  "generatedAt": "2027-01-01T18:35:06.241Z",
+  "baseline": "/Users/svan/orca/workspaces/pi-thingking-loop-guard/bug-patrol-batch4-loopguard",
+  "scenarios": [
+    {
+      "scenario": "settings_absent_at_startup",
+      "settingsBefore": {
+        "exists": false
+      },
+      "settingsAfter": {
+        "exists": false
+      },
+      "pluginBefore": {
+        "exists": false
+      },
+      "pluginAfter": {
+        "exists": false
+      },
+      "confirmCalls": [],
+      "notifications": [],
+      "unhandled": [],
+      "notes": [],
+      "confirmRequested": 0
+    },
+    {
+      "scenario": "settings_malformed_at_startup",
+      "settingsBefore": {
+        "exists": true,
+        "type": "file",
+        "size": 24,
+        "utf8": "{\"theme\":\"dark\", \"keep\":",
+        "base64": "eyJ0aGVtZSI6ImRhcmsiLCAia2VlcCI6"
+      },
+      "settingsAfter": {
+        "exists": true,
+        "type": "file",
+        "size": 24,
+        "utf8": "{\"theme\":\"dark\", \"keep\":",
+        "base64": "eyJ0aGVtZSI6ImRhcmsiLCAia2VlcCI6"
+      },
+      "pluginBefore": {
+        "exists": false
+      },
+      "pluginAfter": {
+        "exists": false
+      },
+      "confirmCalls": [],
+      "notifications": [],
+      "unhandled": [],
+      "notes": [],
+      "confirmRequested": 0
+    },
+    {
+      "scenario": "settings_valid_recommended",
+      "settingsBefore": {
+        "exists": true,
+        "type": "file",
+        "size": 50,
+        "utf8": "{\n  \"hideThinkingBlock\": true,\n  \"outputPad\": 0\n}\n",
+        "base64": "ewogICJoaWRlVGhpbmtpbmdCbG9jayI6IHRydWUsCiAgIm91dHB1dFBhZCI6IDAKfQo="
+      },
+      "settingsAfter": {
+        "exists": true,
+        "type": "file",
+        "size": 50,
+        "utf8": "{\n  \"hideThinkingBlock\": true,\n  \"outputPad\": 0\n}\n",
+        "base64": "ewogICJoaWRlVGhpbmtpbmdCbG9jayI6IHRydWUsCiAgIm91dHB1dFBhZCI6IDAKfQo="
+      },
+      "pluginBefore": {
+        "exists": false
+      },
+      "pluginAfter": {
+        "exists": false
+      },
+      "confirmCalls": [],
+      "notifications": [],
+      "unhandled": [],
+      "notes": [],
+      "confirmRequested": 0
+    },
+    {
+      "scenario": "settings_accept_control",
+      "settingsBefore": {
+        "exists": true,
+        "type": "file",
+        "size": 38,
+        "utf8": "{\n  \"theme\": \"dark\",\n  \"keep\": \"me\"\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJkYXJrIiwKICAia2VlcCI6ICJtZSIKfQo="
+      },
+      "settingsAfter": {
+        "exists": true,
+        "type": "file",
+        "size": 85,
+        "utf8": "{\n  \"theme\": \"dark\",\n  \"keep\": \"me\",\n  \"hideThinkingBlock\": true,\n  \"outputPad\": 0\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJkYXJrIiwKICAia2VlcCI6ICJtZSIsCiAgImhpZGVUaGlua2luZ0Jsb2NrIjogdHJ1ZSwKICAib3V0cHV0UGFkIjogMAp9Cg=="
+      },
+      "pluginBefore": {
+        "exists": false
+      },
+      "pluginAfter": {
+        "exists": false
+      },
+      "confirmCalls": [
+        {
+          "title": "Compact Transcript",
+          "message": "Compact Transcript works best with:\n  • hideThinkingBlock: true\n  • outputPad: 0\n\nApply these recommended settings now?"
+        }
+      ],
+      "notifications": [
+        {
+          "message": "Compact Transcript settings applied! Reload to take effect (/reload).",
+          "level": "info"
+        }
+      ],
+      "unhandled": [],
+      "notes": [],
+      "confirmRequested": 1
+    },
+    {
+      "scenario": "settings_valid_change_before_accept",
+      "settingsBefore": {
+        "exists": true,
+        "type": "file",
+        "size": 38,
+        "utf8": "{\n  \"theme\": \"dark\",\n  \"keep\": \"me\"\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJkYXJrIiwKICAia2VlcCI6ICJtZSIKfQo="
+      },
+      "settingsAfter": {
+        "exists": true,
+        "type": "file",
+        "size": 84,
+        "utf8": "{\n  \"theme\": \"light\",\n  \"extra\": 1,\n  \"hideThinkingBlock\": true,\n  \"outputPad\": 0\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJsaWdodCIsCiAgImV4dHJhIjogMSwKICAiaGlkZVRoaW5raW5nQmxvY2siOiB0cnVlLAogICJvdXRwdXRQYWQiOiAwCn0K"
+      },
+      "pluginBefore": {
+        "exists": false
+      },
+      "pluginAfter": {
+        "exists": false
+      },
+      "confirmCalls": [
+        {
+          "title": "Compact Transcript",
+          "message": "Compact Transcript works best with:\n  • hideThinkingBlock: true\n  • outputPad: 0\n\nApply these recommended settings now?"
+        }
+      ],
+      "notifications": [
+        {
+          "message": "Compact Transcript settings applied! Reload to take effect (/reload).",
+          "level": "info"
+        }
+      ],
+      "unhandled": [],
+      "notes": [
+        "settings.json replaced with different valid JSON after dialog opened"
+      ],
+      "confirmRequested": 1
+    },
+    {
+      "scenario": "settings_corrupt_before_accept",
+      "settingsBefore": {
+        "exists": true,
+        "type": "file",
+        "size": 38,
+        "utf8": "{\n  \"theme\": \"dark\",\n  \"keep\": \"me\"\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJkYXJrIiwKICAia2VlcCI6ICJtZSIKfQo="
+      },
+      "settingsAfter": {
+        "exists": true,
+        "type": "file",
+        "size": 24,
+        "utf8": "{\"theme\":\"dark\", \"keep\":",
+        "base64": "eyJ0aGVtZSI6ImRhcmsiLCAia2VlcCI6"
+      },
+      "pluginBefore": {
+        "exists": false
+      },
+      "pluginAfter": {
+        "exists": false
+      },
+      "confirmCalls": [
+        {
+          "title": "Compact Transcript",
+          "message": "Compact Transcript works best with:\n  • hideThinkingBlock: true\n  • outputPad: 0\n\nApply these recommended settings now?"
+        }
+      ],
+      "notifications": [
+        {
+          "message": "Compact Transcript settings were not changed: /var/folders/g9/_5qqw7ls5pj0z8vj2s82v58w0000gp/T/lg15-XX1ebk/settings.json could not be read as a JSON object (Unexpected end of JSON input).",
+          "level": "warning"
+        }
+      ],
+      "unhandled": [],
+      "notes": [
+        "settings.json replaced with malformed JSON after dialog opened"
+      ],
+      "confirmRequested": 1
+    },
+    {
+      "scenario": "settings_write_failure_accept",
+      "settingsBefore": {
+        "exists": true,
+        "type": "file",
+        "size": 38,
+        "utf8": "{\n  \"theme\": \"dark\",\n  \"keep\": \"me\"\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJkYXJrIiwKICAia2VlcCI6ICJtZSIKfQo="
+      },
+      "settingsAfter": {
+        "exists": true,
+        "type": "file",
+        "size": 38,
+        "utf8": "{\n  \"theme\": \"dark\",\n  \"keep\": \"me\"\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJkYXJrIiwKICAia2VlcCI6ICJtZSIKfQo="
+      },
+      "pluginBefore": {
+        "exists": false
+      },
+      "pluginAfter": {
+        "exists": false
+      },
+      "confirmCalls": [
+        {
+          "title": "Compact Transcript",
+          "message": "Compact Transcript works best with:\n  • hideThinkingBlock: true\n  • outputPad: 0\n\nApply these recommended settings now?"
+        }
+      ],
+      "notifications": [
+        {
+          "message": "Compact Transcript settings could not be saved: EACCES: permission denied, open '/var/folders/g9/_5qqw7ls5pj0z8vj2s82v58w0000gp/T/lg15-OxjVEA/settings.json'",
+          "level": "warning"
+        }
+      ],
+      "unhandled": [],
+      "notes": [
+        "settings.json chmod 0444 after dialog opened"
+      ],
+      "confirmRequested": 1
+    },
+    {
+      "scenario": "plugin_valid_decline",
+      "settingsBefore": {
+        "exists": true,
+        "type": "file",
+        "size": 38,
+        "utf8": "{\n  \"theme\": \"dark\",\n  \"keep\": \"me\"\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJkYXJrIiwKICAia2VlcCI6ICJtZSIKfQo="
+      },
+      "settingsAfter": {
+        "exists": true,
+        "type": "file",
+        "size": 38,
+        "utf8": "{\n  \"theme\": \"dark\",\n  \"keep\": \"me\"\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJkYXJrIiwKICAia2VlcCI6ICJtZSIKfQo="
+      },
+      "pluginBefore": {
+        "exists": true,
+        "type": "file",
+        "size": 56,
+        "utf8": "{\"enabled\":false,\"summaryStyle\":\"quote\",\"custom\":\"keep\"}",
+        "base64": "eyJlbmFibGVkIjpmYWxzZSwic3VtbWFyeVN0eWxlIjoicXVvdGUiLCJjdXN0b20iOiJrZWVwIn0="
+      },
+      "pluginAfter": {
+        "exists": true,
+        "type": "file",
+        "size": 102,
+        "utf8": "{\n  \"enabled\": false,\n  \"summaryStyle\": \"quote\",\n  \"custom\": \"keep\",\n  \"settingsNagDismissed\": true\n}\n",
+        "base64": "ewogICJlbmFibGVkIjogZmFsc2UsCiAgInN1bW1hcnlTdHlsZSI6ICJxdW90ZSIsCiAgImN1c3RvbSI6ICJrZWVwIiwKICAic2V0dGluZ3NOYWdEaXNtaXNzZWQiOiB0cnVlCn0K"
+      },
+      "confirmCalls": [
+        {
+          "title": "Compact Transcript",
+          "message": "Compact Transcript works best with:\n  • hideThinkingBlock: true\n  • outputPad: 0\n\nApply these recommended settings now?"
+        }
+      ],
+      "notifications": [
+        {
+          "message": "Compact Transcript tip dismissed. Adjust anytime via /settings.",
+          "level": "info"
+        }
+      ],
+      "unhandled": [],
+      "notes": [],
+      "confirmRequested": 1
+    },
+    {
+      "scenario": "plugin_missing_decline",
+      "settingsBefore": {
+        "exists": true,
+        "type": "file",
+        "size": 38,
+        "utf8": "{\n  \"theme\": \"dark\",\n  \"keep\": \"me\"\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJkYXJrIiwKICAia2VlcCI6ICJtZSIKfQo="
+      },
+      "settingsAfter": {
+        "exists": true,
+        "type": "file",
+        "size": 38,
+        "utf8": "{\n  \"theme\": \"dark\",\n  \"keep\": \"me\"\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJkYXJrIiwKICAia2VlcCI6ICJtZSIKfQo="
+      },
+      "pluginBefore": {
+        "exists": false
+      },
+      "pluginAfter": {
+        "exists": true,
+        "type": "file",
+        "size": 35,
+        "utf8": "{\n  \"settingsNagDismissed\": true\n}\n",
+        "base64": "ewogICJzZXR0aW5nc05hZ0Rpc21pc3NlZCI6IHRydWUKfQo="
+      },
+      "confirmCalls": [
+        {
+          "title": "Compact Transcript",
+          "message": "Compact Transcript works best with:\n  • hideThinkingBlock: true\n  • outputPad: 0\n\nApply these recommended settings now?"
+        }
+      ],
+      "notifications": [
+        {
+          "message": "Compact Transcript tip dismissed. Adjust anytime via /settings.",
+          "level": "info"
+        }
+      ],
+      "unhandled": [],
+      "notes": [],
+      "confirmRequested": 1
+    },
+    {
+      "scenario": "plugin_malformed_decline",
+      "settingsBefore": {
+        "exists": true,
+        "type": "file",
+        "size": 38,
+        "utf8": "{\n  \"theme\": \"dark\",\n  \"keep\": \"me\"\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJkYXJrIiwKICAia2VlcCI6ICJtZSIKfQo="
+      },
+      "settingsAfter": {
+        "exists": true,
+        "type": "file",
+        "size": 38,
+        "utf8": "{\n  \"theme\": \"dark\",\n  \"keep\": \"me\"\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJkYXJrIiwKICAia2VlcCI6ICJtZSIKfQo="
+      },
+      "pluginBefore": {
+        "exists": true,
+        "type": "file",
+        "size": 27,
+        "utf8": "{\"enabled\":false, \"broken\":",
+        "base64": "eyJlbmFibGVkIjpmYWxzZSwgImJyb2tlbiI6"
+      },
+      "pluginAfter": {
+        "exists": true,
+        "type": "file",
+        "size": 27,
+        "utf8": "{\"enabled\":false, \"broken\":",
+        "base64": "eyJlbmFibGVkIjpmYWxzZSwgImJyb2tlbiI6"
+      },
+      "confirmCalls": [
+        {
+          "title": "Compact Transcript",
+          "message": "Compact Transcript works best with:\n  • hideThinkingBlock: true\n  • outputPad: 0\n\nApply these recommended settings now?"
+        }
+      ],
+      "notifications": [
+        {
+          "message": "Compact transcript silence reminder: /var/folders/g9/_5qqw7ls5pj0z8vj2s82v58w0000gp/T/lg15-bG0xYW/compact-transcript.json is not valid JSON; using default.",
+          "level": "warning"
+        },
+        {
+          "message": "Compact transcript loop guard: /var/folders/g9/_5qqw7ls5pj0z8vj2s82v58w0000gp/T/lg15-bG0xYW/compact-transcript.json is not valid JSON; using default.",
+          "level": "warning"
+        },
+        {
+          "message": "Compact Transcript could not update /var/folders/g9/_5qqw7ls5pj0z8vj2s82v58w0000gp/T/lg15-bG0xYW/compact-transcript.json: the file could not be read as a JSON object (Unexpected end of JSON input). The file was left unchanged.",
+          "level": "warning"
+        }
+      ],
+      "unhandled": [],
+      "notes": [],
+      "confirmRequested": 1
+    },
+    {
+      "scenario": "plugin_write_failure_decline",
+      "settingsBefore": {
+        "exists": true,
+        "type": "file",
+        "size": 38,
+        "utf8": "{\n  \"theme\": \"dark\",\n  \"keep\": \"me\"\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJkYXJrIiwKICAia2VlcCI6ICJtZSIKfQo="
+      },
+      "settingsAfter": {
+        "exists": true,
+        "type": "file",
+        "size": 38,
+        "utf8": "{\n  \"theme\": \"dark\",\n  \"keep\": \"me\"\n}\n",
+        "base64": "ewogICJ0aGVtZSI6ICJkYXJrIiwKICAia2VlcCI6ICJtZSIKfQo="
+      },
+      "pluginBefore": {
+        "exists": true,
+        "type": "file",
+        "size": 56,
+        "utf8": "{\"enabled\":false,\"summaryStyle\":\"quote\",\"custom\":\"keep\"}",
+        "base64": "eyJlbmFibGVkIjpmYWxzZSwic3VtbWFyeVN0eWxlIjoicXVvdGUiLCJjdXN0b20iOiJrZWVwIn0="
+      },
+      "pluginAfter": {
+        "exists": true,
+        "type": "file",
+        "size": 56,
+        "utf8": "{\"enabled\":false,\"summaryStyle\":\"quote\",\"custom\":\"keep\"}",
+        "base64": "eyJlbmFibGVkIjpmYWxzZSwic3VtbWFyeVN0eWxlIjoicXVvdGUiLCJjdXN0b20iOiJrZWVwIn0="
+      },
+      "confirmCalls": [
+        {
+          "title": "Compact Transcript",
+          "message": "Compact Transcript works best with:\n  • hideThinkingBlock: true\n  • outputPad: 0\n\nApply these recommended settings now?"
+        }
+      ],
+      "notifications": [
+        {
+          "message": "Compact Transcript could not save /var/folders/g9/_5qqw7ls5pj0z8vj2s82v58w0000gp/T/lg15-skGexo/compact-transcript.json: EACCES: permission denied, open '/var/folders/g9/_5qqw7ls5pj0z8vj2s82v58w0000gp/T/lg15-skGexo/compact-transcript.json'",
+          "level": "warning"
+        }
+      ],
+      "unhandled": [],
+      "notes": [
+        "compact-transcript.json chmod 0444 after dialog opened"
+      ],
+      "confirmRequested": 1
+    }
+  ]
+}

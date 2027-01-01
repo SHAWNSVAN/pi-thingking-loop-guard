@@ -746,15 +746,14 @@ function renderSplitRows(
 	return output;
 }
 
-function applyExpandedLineLimit(rows: string[], width: number, theme: DiffTheme): string[] {
-	const clamped = rows.map((row) => clampLineToWidth(row, width));
-	if (clamped.length <= MAX_EXPANDED_DIFF_LINES) {
+function finishExpandedRows(visibleRows: string[], totalRowCount: number, width: number, theme: DiffTheme): string[] {
+	const clamped = visibleRows.map((row) => clampLineToWidth(row, width));
+	if (totalRowCount <= MAX_EXPANDED_DIFF_LINES) {
 		return clamped;
 	}
-	const shown = clamped.slice(0, MAX_EXPANDED_DIFF_LINES - 1);
-	const remaining = clamped.length - shown.length;
+	const remaining = totalRowCount - clamped.length;
 	const hint = theme.fg("warning", buildOmissionHintText(remaining, width));
-	return [...shown, clampLineToWidth(hint, width)];
+	return [...clamped, clampLineToWidth(hint, width)];
 }
 
 function renderParsedDiff(parsed: ParsedDiff, width: number, theme: DiffTheme): string[] {
@@ -764,13 +763,25 @@ function renderParsedDiff(parsed: ParsedDiff, width: number, theme: DiffTheme): 
 		return [clampLineToWidth(theme.fg("toolOutput", buildDiffSummaryText(parsed.stats, safeWidth)), safeWidth)];
 	}
 	const splitRows = buildSplitRows(parsed.entries);
-	const inlineHighlights = buildInlineHighlightMap(splitRows);
-	const rows = mode === "split"
-		? renderSplitRows(splitRows, parsed.entries, theme, safeWidth, inlineHighlights)
-		: mode === "compact"
-			? renderCompactRows(parsed.entries, theme, inlineHighlights)
-			: renderUnifiedRows(parsed.entries, theme, getLineNumberWidth(parsed.entries), inlineHighlights);
-	return applyExpandedLineLimit(rows, safeWidth, theme);
+	const totalRowCount = mode === "split" ? splitRows.length : parsed.entries.length;
+	const visibleCount = totalRowCount > MAX_EXPANDED_DIFF_LINES ? MAX_EXPANDED_DIFF_LINES - 1 : totalRowCount;
+	let rows: string[];
+	if (mode === "split") {
+		const visibleRows = splitRows.slice(0, visibleCount);
+		const inlineHighlights = buildInlineHighlightMap(visibleRows);
+		rows = renderSplitRows(visibleRows, parsed.entries, theme, safeWidth, inlineHighlights);
+	} else {
+		const visibleEntries = parsed.entries.slice(0, visibleCount);
+		const visibleEntrySet = new Set(visibleEntries);
+		const visiblePairs = splitRows.filter(
+			(row) => (row.left && visibleEntrySet.has(row.left)) || (row.right && visibleEntrySet.has(row.right)),
+		);
+		const inlineHighlights = buildInlineHighlightMap(visiblePairs);
+		rows = mode === "compact"
+			? renderCompactRows(visibleEntries, theme, inlineHighlights)
+			: renderUnifiedRows(visibleEntries, theme, getLineNumberWidth(parsed.entries), inlineHighlights);
+	}
+	return finishExpandedRows(rows, totalRowCount, safeWidth, theme);
 }
 
 function parseRenderableDiff(diffText: unknown): ParsedDiff | null {

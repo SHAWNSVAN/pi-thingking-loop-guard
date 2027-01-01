@@ -1,0 +1,386 @@
+{
+  "generatedAt": "2027-01-01T18:35:11.016Z",
+  "baseline": "/Users/svan/orca/workspaces/pi-thingking-loop-guard/bug-patrol-batch4-loopguard",
+  "width": 140,
+  "samples": {
+    "normal": {
+      "label": "normal",
+      "chars": 405,
+      "bytes": 405,
+      "lines": 19,
+      "sha256": "d905bb94616d20e700a94780daef395ba196eb90684465b4bf5ef521854a9dc9",
+      "file": "samples/17-normal.diff"
+    },
+    "large": {
+      "label": "large",
+      "chars": 693019,
+      "bytes": 693019,
+      "lines": 1001,
+      "sha256": "0b0a04411c82997354ea2a346f60b69861f305e93540bd11c64636b74cb9b381",
+      "file": "samples/17-large.diff"
+    },
+    "largeNoLcs": {
+      "label": "largeNoLcs",
+      "chars": 708019,
+      "bytes": 708019,
+      "lines": 1001,
+      "sha256": "fe605292bcf40a2e26c78f8332c58c5b38c6e20f37713d6f51fc30f898a2b679",
+      "file": "samples/17-large-nolcs.diff"
+    }
+  },
+  "phases": {
+    "normal": {
+      "input": {
+        "chars": 405,
+        "bytes": 405,
+        "lines": 19,
+        "pairs": 3,
+        "lineLength": null,
+        "parsedEntries": 19,
+        "splitRows": 16,
+        "stats": {
+          "added": 4,
+          "removed": 3,
+          "context": 7,
+          "hunks": 2,
+          "files": 1,
+          "lines": 19
+        }
+      },
+      "timingsMs": {
+        "parseDiff": {
+          "medianMs": 0.006457999999952335,
+          "minMs": 0.005540999999993801,
+          "maxMs": 0.03050000000007458,
+          "runs": 25
+        },
+        "isRenderableDiff": {
+          "medianMs": 0.00666599999999562,
+          "minMs": 0.005499999999983629,
+          "maxMs": 0.026457999999934145,
+          "runs": 25
+        },
+        "componentCreate": {
+          "medianMs": 0.005790999999931046,
+          "minMs": 0.0049159999999801585,
+          "maxMs": 0.02420900000004167,
+          "runs": 25
+        },
+        "firstRender": {
+          "medianMs": 0.06224999999994907,
+          "minMs": 0.04362499999990632,
+          "maxMs": 0.6775000000000091,
+          "runs": 25,
+          "value": [
+            "diff --git a/src/example.ts b/src/example.ts",
+            "--- a/src/example.ts",
+            "+++ b/src/example.ts",
+            "@@ -1,8 +1,8 @@",
+            "    1 export function total(items: number[]) {                       │     1 export function total(items: number[]) {                       ",
+            "-   2   let sum = 0;                                                 │ +   2   let sum = 1;                                                 ",
+            "    3   for (const item of items) {                                  │     3   for (const item of items) {                                  ",
+            "-   4     sum += item * 2;                                           │ +   4     sum += item * 3;                                           ",
+            "    5   }                                                            │     5   }                                                            ",
+            "    6   return sum;                                                  │     6   return sum;                                                  ",
+            "    7 }                                                              │     7 }                                                              ",
+            "@@ -14,4 +14,5 @@",
+            "   14 export const label = 'total';                                  │    14 export const label = 'total';                                  ",
+            "-  15 export const scale = 2;                                        │ +  15 export const scale = 3;                                        ",
+            "                                                                     │ +  16 export const prefix = 'sum';                                   ",
+            "   16                                                                │    17                                                                "
+          ]
+        },
+        "sameWidthSecondRender": 0.004125000000044565,
+        "otherWidthRender": {
+          "medianMs": 0.05012499999997999,
+          "minMs": 0.04612499999996089,
+          "maxMs": 0.06437500000004093,
+          "runs": 25
+        },
+        "summaryWidth7Render": {
+          "medianMs": 0.0015839999999798238,
+          "minMs": 0.0012080000000196378,
+          "maxMs": 1.2027080000000296,
+          "runs": 25
+        }
+      },
+      "renderedAtWidth": {
+        "width": 140,
+        "outputLines": 16,
+        "containsOmissionHint": false
+      },
+      "sampleRenderHead": [
+        "diff --git a/src/example.ts b/src/example.ts",
+        "--- a/src/example.ts"
+      ],
+      "sampleRenderTail": [
+        "   16                                                                │    17                                                                "
+      ]
+    },
+    "large": {
+      "input": {
+        "chars": 693019,
+        "bytes": 693019,
+        "lines": 1001,
+        "pairs": 500,
+        "lineLength": 690,
+        "parsedEntries": 1001,
+        "splitRows": 501,
+        "stats": {
+          "added": 500,
+          "removed": 500,
+          "context": 0,
+          "hunks": 1,
+          "files": 1,
+          "lines": 1001
+        }
+      },
+      "timingsMs": {
+        "parseDiff": {
+          "medianMs": 0.3575829999999769,
+          "minMs": 0.26566600000001017,
+          "maxMs": 0.48670900000001893,
+          "runs": 3
+        },
+        "isRenderableDiff": {
+          "medianMs": 0.2615409999999656,
+          "minMs": 0.14983299999994415,
+          "maxMs": 0.3159579999999096,
+          "runs": 3
+        },
+        "componentCreate": {
+          "medianMs": 0.2130419999999731,
+          "minMs": 0.16104100000006838,
+          "maxMs": 0.3429999999999609,
+          "runs": 3
+        },
+        "firstRender": {
+          "medianMs": 81.33779100000004,
+          "minMs": 80.14074999999991,
+          "maxMs": 81.41274999999996,
+          "runs": 3,
+          "value": [
+            "@@ -1,500 +1,500 @@",
+            "-   1  a0.b(c,d);a0.b(c,d);a0.b(c,d);a0.b(c,d);a0.b(c,d);a0.b(c,d);\u001b[0m…\u001b[0m │ +   1  a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   2  a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);\u001b[0m…\u001b[0m │ +   2  a2.b(c,d);a2.b(c,d);a2.b(c,d);a2.b(c,d);a2.b(c,d);a2.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   3  a2.b(c,d);a2.b(c,d);a2.b(c,d);a2.b(c,d);a2.b(c,d);a2.b(c,d);\u001b[0m…\u001b[0m │ +   3  a3.b(c,d);a3.b(c,d);a3.b(c,d);a3.b(c,d);a3.b(c,d);a3.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   4  a3.b(c,d);a3.b(c,d);a3.b(c,d);a3.b(c,d);a3.b(c,d);a3.b(c,d);\u001b[0m…\u001b[0m │ +   4  a4.b(c,d);a4.b(c,d);a4.b(c,d);a4.b(c,d);a4.b(c,d);a4.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   5  a4.b(c,d);a4.b(c,d);a4.b(c,d);a4.b(c,d);a4.b(c,d);a4.b(c,d);\u001b[0m…\u001b[0m │ +   5  a5.b(c,d);a5.b(c,d);a5.b(c,d);a5.b(c,d);a5.b(c,d);a5.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   6  a5.b(c,d);a5.b(c,d);a5.b(c,d);a5.b(c,d);a5.b(c,d);a5.b(c,d);\u001b[0m…\u001b[0m │ +   6  a6.b(c,d);a6.b(c,d);a6.b(c,d);a6.b(c,d);a6.b(c,d);a6.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   7  a6.b(c,d);a6.b(c,d);a6.b(c,d);a6.b(c,d);a6.b(c,d);a6.b(c,d);\u001b[0m…\u001b[0m │ +   7  a7.b(c,d);a7.b(c,d);a7.b(c,d);a7.b(c,d);a7.b(c,d);a7.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   8  a7.b(c,d);a7.b(c,d);a7.b(c,d);a7.b(c,d);a7.b(c,d);a7.b(c,d);\u001b[0m…\u001b[0m │ +   8  a8.b(c,d);a8.b(c,d);a8.b(c,d);a8.b(c,d);a8.b(c,d);a8.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   9  a8.b(c,d);a8.b(c,d);a8.b(c,d);a8.b(c,d);a8.b(c,d);a8.b(c,d);\u001b[0m…\u001b[0m │ +   9  a9.b(c,d);a9.b(c,d);a9.b(c,d);a9.b(c,d);a9.b(c,d);a9.b(c,d);a\u001b[0m…\u001b[0m",
+            "-  10  a9.b(c,d);a9.b(c,d);a9.b(c,d);a9.b(c,d);a9.b(c,d);a9.b(c,d);\u001b[0m…\u001b[0m │ +  10  a10.b(c,d);a10.b(c,d);a10.b(c,d);a10.b(c,d);a10.b(c,d);a10.b(\u001b[0m…\u001b[0m",
+            "-  11  a10.b(c,d);a10.b(c,d);a10.b(c,d);a10.b(c,d);a10.b(c,d);a10.b\u001b[0m…\u001b[0m │ +  11  a11.b(c,d);a11.b(c,d);a11.b(c,d);a11.b(c,d);a11.b(c,d);a11.b(\u001b[0m…\u001b[0m",
+            "-  12  a11.b(c,d);a11.b(c,d);a11.b(c,d);a11.b(c,d);a11.b(c,d);a11.b\u001b[0m…\u001b[0m │ +  12  a12.b(c,d);a12.b(c,d);a12.b(c,d);a12.b(c,d);a12.b(c,d);a12.b(\u001b[0m…\u001b[0m",
+            "-  13  a12.b(c,d);a12.b(c,d);a12.b(c,d);a12.b(c,d);a12.b(c,d);a12.b\u001b[0m…\u001b[0m │ +  13  a13.b(c,d);a13.b(c,d);a13.b(c,d);a13.b(c,d);a13.b(c,d);a13.b(\u001b[0m…\u001b[0m",
+            "-  14  a13.b(c,d);a13.b(c,d);a13.b(c,d);a13.b(c,d);a13.b(c,d);a13.b\u001b[0m…\u001b[0m │ +  14  a14.b(c,d);a14.b(c,d);a14.b(c,d);a14.b(c,d);a14.b(c,d);a14.b(\u001b[0m…\u001b[0m",
+            "-  15  a14.b(c,d);a14.b(c,d);a14.b(c,d);a14.b(c,d);a14.b(c,d);a14.b\u001b[0m…\u001b[0m │ +  15  a15.b(c,d);a15.b(c,d);a15.b(c,d);a15.b(c,d);a15.b(c,d);a15.b(\u001b[0m…\u001b[0m",
+            "-  16  a15.b(c,d);a15.b(c,d);a15.b(c,d);a15.b(c,d);a15.b(c,d);a15.b\u001b[0m…\u001b[0m │ +  16  a16.b(c,d);a16.b(c,d);a16.b(c,d);a16.b(c,d);a16.b(c,d);a16.b(\u001b[0m…\u001b[0m",
+            "-  17  a16.b(c,d);a16.b(c,d);a16.b(c,d);a16.b(c,d);a16.b(c,d);a16.b\u001b[0m…\u001b[0m │ +  17  a17.b(c,d);a17.b(c,d);a17.b(c,d);a17.b(c,d);a17.b(c,d);a17.b(\u001b[0m…\u001b[0m",
+            "-  18  a17.b(c,d);a17.b(c,d);a17.b(c,d);a17.b(c,d);a17.b(c,d);a17.b\u001b[0m…\u001b[0m │ +  18  a18.b(c,d);a18.b(c,d);a18.b(c,d);a18.b(c,d);a18.b(c,d);a18.b(\u001b[0m…\u001b[0m",
+            "-  19  a18.b(c,d);a18.b(c,d);a18.b(c,d);a18.b(c,d);a18.b(c,d);a18.b\u001b[0m…\u001b[0m │ +  19  a19.b(c,d);a19.b(c,d);a19.b(c,d);a19.b(c,d);a19.b(c,d);a19.b(\u001b[0m…\u001b[0m",
+            "-  20  a19.b(c,d);a19.b(c,d);a19.b(c,d);a19.b(c,d);a19.b(c,d);a19.b\u001b[0m…\u001b[0m │ +  20  a20.b(c,d);a20.b(c,d);a20.b(c,d);a20.b(c,d);a20.b(c,d);a20.b(\u001b[0m…\u001b[0m",
+            "-  21  a20.b(c,d);a20.b(c,d);a20.b(c,d);a20.b(c,d);a20.b(c,d);a20.b\u001b[0m…\u001b[0m │ +  21  a21.b(c,d);a21.b(c,d);a21.b(c,d);a21.b(c,d);a21.b(c,d);a21.b(\u001b[0m…\u001b[0m",
+            "-  22  a21.b(c,d);a21.b(c,d);a21.b(c,d);a21.b(c,d);a21.b(c,d);a21.b\u001b[0m…\u001b[0m │ +  22  a22.b(c,d);a22.b(c,d);a22.b(c,d);a22.b(c,d);a22.b(c,d);a22.b(\u001b[0m…\u001b[0m",
+            "-  23  a22.b(c,d);a22.b(c,d);a22.b(c,d);a22.b(c,d);a22.b(c,d);a22.b\u001b[0m…\u001b[0m │ +  23  a23.b(c,d);a23.b(c,d);a23.b(c,d);a23.b(c,d);a23.b(c,d);a23.b(\u001b[0m…\u001b[0m",
+            "-  24  a23.b(c,d);a23.b(c,d);a23.b(c,d);a23.b(c,d);a23.b(c,d);a23.b\u001b[0m…\u001b[0m │ +  24  a24.b(c,d);a24.b(c,d);a24.b(c,d);a24.b(c,d);a24.b(c,d);a24.b(\u001b[0m…\u001b[0m",
+            "-  25  a24.b(c,d);a24.b(c,d);a24.b(c,d);a24.b(c,d);a24.b(c,d);a24.b\u001b[0m…\u001b[0m │ +  25  a25.b(c,d);a25.b(c,d);a25.b(c,d);a25.b(c,d);a25.b(c,d);a25.b(\u001b[0m…\u001b[0m",
+            "-  26  a25.b(c,d);a25.b(c,d);a25.b(c,d);a25.b(c,d);a25.b(c,d);a25.b\u001b[0m…\u001b[0m │ +  26  a26.b(c,d);a26.b(c,d);a26.b(c,d);a26.b(c,d);a26.b(c,d);a26.b(\u001b[0m…\u001b[0m",
+            "-  27  a26.b(c,d);a26.b(c,d);a26.b(c,d);a26.b(c,d);a26.b(c,d);a26.b\u001b[0m…\u001b[0m │ +  27  a27.b(c,d);a27.b(c,d);a27.b(c,d);a27.b(c,d);a27.b(c,d);a27.b(\u001b[0m…\u001b[0m",
+            "-  28  a27.b(c,d);a27.b(c,d);a27.b(c,d);a27.b(c,d);a27.b(c,d);a27.b\u001b[0m…\u001b[0m │ +  28  a28.b(c,d);a28.b(c,d);a28.b(c,d);a28.b(c,d);a28.b(c,d);a28.b(\u001b[0m…\u001b[0m",
+            "… (472 more diff lines)"
+          ]
+        },
+        "sameWidthSecondRender": 0.0014579999999568827,
+        "otherWidthRender": {
+          "medianMs": 81.655709,
+          "minMs": 78.84974999999986,
+          "maxMs": 99.3605,
+          "runs": 3
+        },
+        "summaryWidth7Render": {
+          "medianMs": 0.003125000000181899,
+          "minMs": 0.0014169999999467109,
+          "maxMs": 0.016624999999976353,
+          "runs": 3
+        }
+      },
+      "renderedAtWidth": {
+        "width": 140,
+        "outputLines": 30,
+        "containsOmissionHint": true
+      },
+      "sampleRenderHead": [
+        "@@ -1,500 +1,500 @@",
+        "-   1  a0.b(c,d);a0.b(c,d);a0.b(c,d);a0.b(c,d);a0.b(c,d);a0.b(c,d);\u001b[0m…\u001b[0m │ +   1  a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a\u001b[0m…\u001b[0m"
+      ],
+      "sampleRenderTail": [
+        "… (472 more diff lines)"
+      ]
+    },
+    "largeNoLcs": {
+      "input": {
+        "chars": 708019,
+        "bytes": 708019,
+        "lines": 1001,
+        "pairs": 500,
+        "lineLength": 705,
+        "parsedEntries": 1001,
+        "splitRows": 501,
+        "stats": {
+          "added": 500,
+          "removed": 500,
+          "context": 0,
+          "hunks": 1,
+          "files": 1,
+          "lines": 1001
+        }
+      },
+      "timingsMs": {
+        "parseDiff": {
+          "medianMs": 0.22374999999988177,
+          "minMs": 0.16745799999989686,
+          "maxMs": 0.29845799999998235,
+          "runs": 3
+        },
+        "isRenderableDiff": {
+          "medianMs": 0.36179199999992306,
+          "minMs": 0.3552919999999631,
+          "maxMs": 0.756458000000066,
+          "runs": 3
+        },
+        "componentCreate": {
+          "medianMs": 0.42174999999997453,
+          "minMs": 0.2952499999998963,
+          "maxMs": 0.44812499999989086,
+          "runs": 3
+        },
+        "firstRender": {
+          "medianMs": 2.001833999999917,
+          "minMs": 1.3139589999998407,
+          "maxMs": 2.3092499999997926,
+          "runs": 3,
+          "value": [
+            "@@ -1,500 +1,500 @@",
+            "-   1  a0.b(c,d);a0.b(c,d);a0.b(c,d);a0.b(c,d);a0.b(c,d);a0.b(c,d);\u001b[0m…\u001b[0m │ +   1  a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   2  a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);\u001b[0m…\u001b[0m │ +   2  a2.b(c,d);a2.b(c,d);a2.b(c,d);a2.b(c,d);a2.b(c,d);a2.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   3  a2.b(c,d);a2.b(c,d);a2.b(c,d);a2.b(c,d);a2.b(c,d);a2.b(c,d);\u001b[0m…\u001b[0m │ +   3  a3.b(c,d);a3.b(c,d);a3.b(c,d);a3.b(c,d);a3.b(c,d);a3.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   4  a3.b(c,d);a3.b(c,d);a3.b(c,d);a3.b(c,d);a3.b(c,d);a3.b(c,d);\u001b[0m…\u001b[0m │ +   4  a4.b(c,d);a4.b(c,d);a4.b(c,d);a4.b(c,d);a4.b(c,d);a4.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   5  a4.b(c,d);a4.b(c,d);a4.b(c,d);a4.b(c,d);a4.b(c,d);a4.b(c,d);\u001b[0m…\u001b[0m │ +   5  a5.b(c,d);a5.b(c,d);a5.b(c,d);a5.b(c,d);a5.b(c,d);a5.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   6  a5.b(c,d);a5.b(c,d);a5.b(c,d);a5.b(c,d);a5.b(c,d);a5.b(c,d);\u001b[0m…\u001b[0m │ +   6  a6.b(c,d);a6.b(c,d);a6.b(c,d);a6.b(c,d);a6.b(c,d);a6.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   7  a6.b(c,d);a6.b(c,d);a6.b(c,d);a6.b(c,d);a6.b(c,d);a6.b(c,d);\u001b[0m…\u001b[0m │ +   7  a7.b(c,d);a7.b(c,d);a7.b(c,d);a7.b(c,d);a7.b(c,d);a7.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   8  a7.b(c,d);a7.b(c,d);a7.b(c,d);a7.b(c,d);a7.b(c,d);a7.b(c,d);\u001b[0m…\u001b[0m │ +   8  a8.b(c,d);a8.b(c,d);a8.b(c,d);a8.b(c,d);a8.b(c,d);a8.b(c,d);a\u001b[0m…\u001b[0m",
+            "-   9  a8.b(c,d);a8.b(c,d);a8.b(c,d);a8.b(c,d);a8.b(c,d);a8.b(c,d);\u001b[0m…\u001b[0m │ +   9  a9.b(c,d);a9.b(c,d);a9.b(c,d);a9.b(c,d);a9.b(c,d);a9.b(c,d);a\u001b[0m…\u001b[0m",
+            "-  10  a9.b(c,d);a9.b(c,d);a9.b(c,d);a9.b(c,d);a9.b(c,d);a9.b(c,d);\u001b[0m…\u001b[0m │ +  10  a10.b(c,d);a10.b(c,d);a10.b(c,d);a10.b(c,d);a10.b(c,d);a10.b(\u001b[0m…\u001b[0m",
+            "-  11  a10.b(c,d);a10.b(c,d);a10.b(c,d);a10.b(c,d);a10.b(c,d);a10.b\u001b[0m…\u001b[0m │ +  11  a11.b(c,d);a11.b(c,d);a11.b(c,d);a11.b(c,d);a11.b(c,d);a11.b(\u001b[0m…\u001b[0m",
+            "-  12  a11.b(c,d);a11.b(c,d);a11.b(c,d);a11.b(c,d);a11.b(c,d);a11.b\u001b[0m…\u001b[0m │ +  12  a12.b(c,d);a12.b(c,d);a12.b(c,d);a12.b(c,d);a12.b(c,d);a12.b(\u001b[0m…\u001b[0m",
+            "-  13  a12.b(c,d);a12.b(c,d);a12.b(c,d);a12.b(c,d);a12.b(c,d);a12.b\u001b[0m…\u001b[0m │ +  13  a13.b(c,d);a13.b(c,d);a13.b(c,d);a13.b(c,d);a13.b(c,d);a13.b(\u001b[0m…\u001b[0m",
+            "-  14  a13.b(c,d);a13.b(c,d);a13.b(c,d);a13.b(c,d);a13.b(c,d);a13.b\u001b[0m…\u001b[0m │ +  14  a14.b(c,d);a14.b(c,d);a14.b(c,d);a14.b(c,d);a14.b(c,d);a14.b(\u001b[0m…\u001b[0m",
+            "-  15  a14.b(c,d);a14.b(c,d);a14.b(c,d);a14.b(c,d);a14.b(c,d);a14.b\u001b[0m…\u001b[0m │ +  15  a15.b(c,d);a15.b(c,d);a15.b(c,d);a15.b(c,d);a15.b(c,d);a15.b(\u001b[0m…\u001b[0m",
+            "-  16  a15.b(c,d);a15.b(c,d);a15.b(c,d);a15.b(c,d);a15.b(c,d);a15.b\u001b[0m…\u001b[0m │ +  16  a16.b(c,d);a16.b(c,d);a16.b(c,d);a16.b(c,d);a16.b(c,d);a16.b(\u001b[0m…\u001b[0m",
+            "-  17  a16.b(c,d);a16.b(c,d);a16.b(c,d);a16.b(c,d);a16.b(c,d);a16.b\u001b[0m…\u001b[0m │ +  17  a17.b(c,d);a17.b(c,d);a17.b(c,d);a17.b(c,d);a17.b(c,d);a17.b(\u001b[0m…\u001b[0m",
+            "-  18  a17.b(c,d);a17.b(c,d);a17.b(c,d);a17.b(c,d);a17.b(c,d);a17.b\u001b[0m…\u001b[0m │ +  18  a18.b(c,d);a18.b(c,d);a18.b(c,d);a18.b(c,d);a18.b(c,d);a18.b(\u001b[0m…\u001b[0m",
+            "-  19  a18.b(c,d);a18.b(c,d);a18.b(c,d);a18.b(c,d);a18.b(c,d);a18.b\u001b[0m…\u001b[0m │ +  19  a19.b(c,d);a19.b(c,d);a19.b(c,d);a19.b(c,d);a19.b(c,d);a19.b(\u001b[0m…\u001b[0m",
+            "-  20  a19.b(c,d);a19.b(c,d);a19.b(c,d);a19.b(c,d);a19.b(c,d);a19.b\u001b[0m…\u001b[0m │ +  20  a20.b(c,d);a20.b(c,d);a20.b(c,d);a20.b(c,d);a20.b(c,d);a20.b(\u001b[0m…\u001b[0m",
+            "-  21  a20.b(c,d);a20.b(c,d);a20.b(c,d);a20.b(c,d);a20.b(c,d);a20.b\u001b[0m…\u001b[0m │ +  21  a21.b(c,d);a21.b(c,d);a21.b(c,d);a21.b(c,d);a21.b(c,d);a21.b(\u001b[0m…\u001b[0m",
+            "-  22  a21.b(c,d);a21.b(c,d);a21.b(c,d);a21.b(c,d);a21.b(c,d);a21.b\u001b[0m…\u001b[0m │ +  22  a22.b(c,d);a22.b(c,d);a22.b(c,d);a22.b(c,d);a22.b(c,d);a22.b(\u001b[0m…\u001b[0m",
+            "-  23  a22.b(c,d);a22.b(c,d);a22.b(c,d);a22.b(c,d);a22.b(c,d);a22.b\u001b[0m…\u001b[0m │ +  23  a23.b(c,d);a23.b(c,d);a23.b(c,d);a23.b(c,d);a23.b(c,d);a23.b(\u001b[0m…\u001b[0m",
+            "-  24  a23.b(c,d);a23.b(c,d);a23.b(c,d);a23.b(c,d);a23.b(c,d);a23.b\u001b[0m…\u001b[0m │ +  24  a24.b(c,d);a24.b(c,d);a24.b(c,d);a24.b(c,d);a24.b(c,d);a24.b(\u001b[0m…\u001b[0m",
+            "-  25  a24.b(c,d);a24.b(c,d);a24.b(c,d);a24.b(c,d);a24.b(c,d);a24.b\u001b[0m…\u001b[0m │ +  25  a25.b(c,d);a25.b(c,d);a25.b(c,d);a25.b(c,d);a25.b(c,d);a25.b(\u001b[0m…\u001b[0m",
+            "-  26  a25.b(c,d);a25.b(c,d);a25.b(c,d);a25.b(c,d);a25.b(c,d);a25.b\u001b[0m…\u001b[0m │ +  26  a26.b(c,d);a26.b(c,d);a26.b(c,d);a26.b(c,d);a26.b(c,d);a26.b(\u001b[0m…\u001b[0m",
+            "-  27  a26.b(c,d);a26.b(c,d);a26.b(c,d);a26.b(c,d);a26.b(c,d);a26.b\u001b[0m…\u001b[0m │ +  27  a27.b(c,d);a27.b(c,d);a27.b(c,d);a27.b(c,d);a27.b(c,d);a27.b(\u001b[0m…\u001b[0m",
+            "-  28  a27.b(c,d);a27.b(c,d);a27.b(c,d);a27.b(c,d);a27.b(c,d);a27.b\u001b[0m…\u001b[0m │ +  28  a28.b(c,d);a28.b(c,d);a28.b(c,d);a28.b(c,d);a28.b(c,d);a28.b(\u001b[0m…\u001b[0m",
+            "… (472 more diff lines)"
+          ]
+        },
+        "sameWidthSecondRender": 0.003916000000117492,
+        "otherWidthRender": {
+          "medianMs": 1.86912499999994,
+          "minMs": 0.6622910000000957,
+          "maxMs": 2.6452500000000327,
+          "runs": 3
+        },
+        "summaryWidth7Render": {
+          "medianMs": 0.00891700000011042,
+          "minMs": 0.004916999999977634,
+          "maxMs": 0.012791999999990367,
+          "runs": 3
+        }
+      },
+      "renderedAtWidth": {
+        "width": 140,
+        "outputLines": 30,
+        "containsOmissionHint": true
+      },
+      "sampleRenderHead": [
+        "@@ -1,500 +1,500 @@",
+        "-   1  a0.b(c,d);a0.b(c,d);a0.b(c,d);a0.b(c,d);a0.b(c,d);a0.b(c,d);\u001b[0m…\u001b[0m │ +   1  a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a1.b(c,d);a\u001b[0m…\u001b[0m"
+      ],
+      "sampleRenderTail": [
+        "… (472 more diff lines)"
+      ]
+    }
+  },
+  "seamEntries": {
+    "normal": {
+      "expandMs": 0.021167000000104963,
+      "renderFirstMs": 0.3634999999999309,
+      "renderSameWidthMs": 0.022167000000081316,
+      "renderOtherWidthMs": 0.03879200000005767,
+      "totalExpandAndRenderMs": 0.38466700000003584,
+      "outputLines": 5,
+      "nativeRenderResultCalls": 2,
+      "parseCallsInFreshExpandPath": 3,
+      "parseCallsNote": "updateExpandedDisplay isRenderableDiff + renderResult isRenderableDiff + createStructuredDiffComponent parseRenderableDiff"
+    },
+    "large": {
+      "expandMs": 0.34416699999997036,
+      "renderFirstMs": 0.09004099999992832,
+      "renderSameWidthMs": 0.01379199999996672,
+      "renderOtherWidthMs": 0.02579199999991033,
+      "totalExpandAndRenderMs": 0.4342079999998987,
+      "outputLines": 5,
+      "nativeRenderResultCalls": 2,
+      "parseCallsInFreshExpandPath": 3,
+      "parseCallsNote": "updateExpandedDisplay isRenderableDiff + renderResult isRenderableDiff + createStructuredDiffComponent parseRenderableDiff"
+    },
+    "largeNoLcs": {
+      "expandMs": 0.00804100000004837,
+      "renderFirstMs": 0.03270799999995688,
+      "renderSameWidthMs": 0.006957999999940512,
+      "renderOtherWidthMs": 0.01679100000001199,
+      "totalExpandAndRenderMs": 0.04074900000000525,
+      "outputLines": 5,
+      "nativeRenderResultCalls": 2,
+      "parseCallsInFreshExpandPath": 3,
+      "parseCallsNote": "updateExpandedDisplay isRenderableDiff + renderResult isRenderableDiff + createStructuredDiffComponent parseRenderableDiff"
+    }
+  },
+  "derived": {
+    "largeParseMs": 0.3575829999999769,
+    "largeLcsHighlightDeltaMs": 79.33595700000012,
+    "largeNonLcsRowRenderAndTruncateMs": 2.001833999999917,
+    "largeSummaryModeMs": 0.003125000000181899,
+    "largeRowsBeforeCap": 501,
+    "largeRowsAfterCap": 30,
+    "largeExpandedCap": 30,
+    "seamVsDirectLargeFreshExpandRenderMs": -80.90358300000014,
+    "note": "LCS delta = paired <=700-char line render minus same-structure >700-char no-LCS render; both include row build/render/clamp/truncate. Truncation runs inside applyExpandedLineLimit after all rows are rendered."
+  },
+  "repeatStats": {
+    "actualSeamParsesPerFreshExpandedRender": 3,
+    "directComponentParsesPerConstruction": 1,
+    "sameWidthSecondRenderMs": {
+      "large": 0.0014579999999568827
+    },
+    "otherWidthRenderMs": {
+      "large": 81.655709
+    },
+    "seamRepeatRenderMs": {
+      "largeFirst": 0.09004099999992832,
+      "largeSameWidth": 0.01379199999996672,
+      "largeOtherWidth": 0.02579199999991033
+    }
+  }
+}

@@ -160,6 +160,29 @@ test("expanded diff caps output at 30 lines with a visible omission hint", () =>
 	assert.ok(short.every((line) => !stripTerminalSequences(line).includes("more diff line")));
 });
 
+test("large diffs limit visible rows before computing inline highlights", () => {
+	const pairs = 400;
+	const lineLength = 690;
+	const denseLine = (index: number, variant: number) => {
+		const unit = `a${(index + variant) % 97}.b(c,d);`;
+		return unit.repeat(Math.ceil(lineLength / unit.length)).slice(0, lineLength);
+	};
+	const lines = [`@@ -1,${pairs} +1,${pairs} @@`];
+	for (let index = 0; index < pairs; index++) {
+		lines.push(`- ${denseLine(index, 0)}`, `+ ${denseLine(index, 1)}`);
+	}
+	const started = performance.now();
+	const rendered = renderDiff(lines.join("\n"), 140, tagDiffTheme);
+	const elapsedMs = performance.now() - started;
+	assert.equal(rendered.length, 30, "large diffs show 29 rows plus the omission hint");
+	assertLinesFit(rendered, 140);
+	const visible = plain(rendered);
+	assert.match(visible[0] ?? "", /^@@/);
+	assert.match(visible[29] ?? "", /… \(372 more diff lines\)/);
+	assert.ok(rendered.slice(1, 29).some((line) => line.includes(INVERSE_START)), "visible rows keep inline emphasis");
+	assert.ok(elapsedMs < 500, `capped large diff rendered in ${elapsedMs.toFixed(1)}ms`);
+});
+
 test("missing, empty, and malformed diffs are not renderable", () => {
 	assert.equal(isRenderableDiff(undefined), false);
 	assert.equal(isRenderableDiff(null), false);

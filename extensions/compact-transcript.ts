@@ -94,6 +94,11 @@ type ToolInfo = {
 	resultRawText?: string;
 	resultFullPath?: string;
 	resultFileFor?: string;
+	resultDisplaySource?: string;
+	resultDisplayFailed?: boolean;
+	resultDisplayPartial?: boolean;
+	resultDisplayComputed?: boolean;
+	resultDisplay?: { preview: string; chars: number; lines: number; truncated: boolean } | undefined;
 	previewFullText?: string;
 	previewFullPath?: string;
 	previewFileFor?: string;
@@ -542,12 +547,13 @@ function ensurePreviewFile(info: ToolInfo) {
 	info.previewFullPath = writeFullTextFile(info, info.previewFullText, "-question");
 }
 
-function ensureFullResultFile(info: ToolInfo) {
+function ensureFullResultFile(info: ToolInfo, isPartial = false) {
 	if (!info.resultTruncated || !info.resultRawText) {
 		info.resultFullPath = undefined;
 		info.resultFileFor = undefined;
 		return;
 	}
+	if (isPartial) return;
 	if (info.resultFileFor === info.resultRawText) return;
 	info.resultFileFor = info.resultRawText;
 	info.resultFullPath = writeFullTextFile(info, info.resultRawText);
@@ -606,7 +612,25 @@ function applyResult(info: ToolInfo, result: any, isError: boolean, isPartial: b
 	else if (isError) info.diffStats = undefined;
 	const rawText = resultTextFrom(result);
 	const failed = isError || info.isError === true;
-	const display = rawText ? buildResultDisplay(rawText, failed, isPartial) : isPartial ? { preview: "running", chars: 0, lines: 0, truncated: false } : undefined;
+	const cacheHit =
+		info.resultDisplayComputed === true &&
+		info.resultDisplaySource === rawText &&
+		info.resultDisplayFailed === failed &&
+		info.resultDisplayPartial === isPartial;
+	let display = cacheHit
+		? info.resultDisplay
+		: rawText
+			? buildResultDisplay(rawText, failed, isPartial)
+			: isPartial
+				? { preview: "running", chars: 0, lines: 0, truncated: false }
+				: undefined;
+	if (!cacheHit) {
+		info.resultDisplayComputed = true;
+		info.resultDisplaySource = rawText;
+		info.resultDisplayFailed = failed;
+		info.resultDisplayPartial = isPartial;
+		info.resultDisplay = display;
+	}
 	if (display) {
 		info.result = display.preview;
 		info.resultChars = display.chars;
@@ -966,7 +990,7 @@ function compactToolLine(
 	applyResult(info, result, isError, isPartial);
 	if (info.hidden) return "";
 	ensurePreviewFile(info);
-	ensureFullResultFile(info);
+	ensureFullResultFile(info, isPartial);
 
 	const isBurst = (info.burstCount ?? 1) > 1;
 	const durationText = formatDuration((isBurst ? (info.burstDurationMs ?? info.durationMs) : info.durationMs) ?? 0);
@@ -1650,33 +1674,59 @@ function restoreConfigFromBranch(ctx: ExtensionContext) {
 	state.config = nextConfig;
 }
 
-function readNagDismissedFlag(): boolean {
-	const configPath = join(getAgentDir(), "compact-transcript.json");
-	try {
-		const parsed: unknown = JSON.parse(readFileSync(configPath, "utf8"));
-		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-			return (parsed as Record<string, unknown>)[NAG_DISMISSED_KEY] === true;
-		}
-	} catch {
-		// Missing or unreadable config — assume not dismissed.
-	}
-	return false;
+type JsonObjectFile =
+	| { kind: "ok"; value: Record<string, unknown> }
+	| { kind: "missing" }
+	| { kind: "invalid"; message: string };
+
+function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }
 
-function persistNagDismissed() {
-	const configPath = join(getAgentDir(), "compact-transcript.json");
-	let config: Record<string, unknown> = {};
+function readJsonObjectFile(path: string): JsonObjectFile {
+	let raw: string;
 	try {
-		const raw = readFileSync(configPath, "utf8");
-		const parsed: unknown = JSON.parse(raw);
-		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-			config = parsed as Record<string, unknown>;
-		}
-	} catch {
-		// File missing or unreadable — start fresh.
+		raw = readFileSync(path, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { kind: "missing" };
+		return { kind: "invalid", message: errorMessage(error) };
 	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch (error) {
+		return { kind: "invalid", message: errorMessage(error) };
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return { kind: "invalid", message: "expected a JSON object" };
+	}
+	return { kind: "ok", value: parsed as Record<string, unknown> };
+}
+
+function readNagDismissedFlag(): boolean {
+	const status = readJsonObjectFile(join(getAgentDir(), "compact-transcript.json"));
+	return status.kind === "ok" && status.value[NAG_DISMISSED_KEY] === true;
+}
+
+function persistNagDismissed(ctx: ExtensionContext): boolean {
+	const configPath = join(getAgentDir(), "compact-transcript.json");
+	const existing = readJsonObjectFile(configPath);
+	if (existing.kind === "invalid") {
+		ctx.ui.notify(
+			`Compact Transcript could not update ${configPath}: the file could not be read as a JSON object (${existing.message}). The file was left unchanged.`,
+			"warning",
+		);
+		return false;
+	}
+	const config = existing.kind === "ok" ? existing.value : {};
 	config[NAG_DISMISSED_KEY] = true;
-	writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
+	try {
+		writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n", "utf8");
+		return true;
+	} catch (error) {
+		ctx.ui.notify(`Compact Transcript could not save ${configPath}: ${errorMessage(error)}`, "warning");
+		return false;
+	}
 }
 
 function checkAndNotifyRecommendedSettings(ctx: ExtensionContext) {
@@ -1686,17 +1736,9 @@ function checkAndNotifyRecommendedSettings(ctx: ExtensionContext) {
 	if (readNagDismissedFlag()) return;
 
 	const settingsPath = join(getAgentDir(), "settings.json");
-	let settings: Record<string, unknown> = {};
-	try {
-		const raw = readFileSync(settingsPath, "utf8");
-		const parsed: unknown = JSON.parse(raw);
-		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-			settings = parsed as Record<string, unknown>;
-		}
-	} catch {
-		// Missing or unreadable settings file — skip.
-		return;
-	}
+	const initial = readJsonObjectFile(settingsPath);
+	if (initial.kind !== "ok") return;
+	const settings = initial.value;
 
 	const needsThinkingFix = settings.hideThinkingBlock !== true;
 	const needsPadFix = settings.outputPad !== 0;
@@ -1727,25 +1769,28 @@ function checkAndNotifyRecommendedSettings(ctx: ExtensionContext) {
 	ctx.ui.confirm("Compact Transcript", message).then((accepted) => {
 		if (accepted) {
 			// Re-read settings fresh (may have changed since we last read).
-			let current: Record<string, unknown> = {};
-			try {
-				const raw = readFileSync(settingsPath, "utf8");
-				const parsed: unknown = JSON.parse(raw);
-				if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-					current = parsed as Record<string, unknown>;
-				}
-			} catch {
-				// Shouldn't happen since we just read it, but handle gracefully.
+			const existing = readJsonObjectFile(settingsPath);
+			if (existing.kind === "invalid") {
+				ctx.ui.notify(
+					`Compact Transcript settings were not changed: ${settingsPath} could not be read as a JSON object (${existing.message}).`,
+					"warning",
+				);
+				return;
 			}
+			const current = existing.kind === "ok" ? existing.value : {};
 			if (needsThinkingFix) current.hideThinkingBlock = true;
 			if (needsPadFix) current.outputPad = 0;
-			writeFileSync(settingsPath, JSON.stringify(current, null, 2) + "\n", "utf8");
+			try {
+				writeFileSync(settingsPath, JSON.stringify(current, null, 2) + "\n", "utf8");
+			} catch (error) {
+				ctx.ui.notify(`Compact Transcript settings could not be saved: ${errorMessage(error)}`, "warning");
+				return;
+			}
 			ctx.ui.notify(
 				"Compact Transcript settings applied! Reload to take effect (/reload).",
 				"info",
 			);
-		} else {
-			persistNagDismissed();
+		} else if (persistNagDismissed(ctx)) {
 			ctx.ui.notify(
 				"Compact Transcript tip dismissed. Adjust anytime via /settings.",
 				"info",

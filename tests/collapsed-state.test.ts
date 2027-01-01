@@ -204,3 +204,34 @@ test("ask_user_question previews questions instead of raw JSON and caps long tex
 		await h.emit("session_shutdown");
 	}
 });
+
+test("streaming partial updates defer the full-text file until the final result", async () => {
+	clearFullDir();
+	const h = harness();
+	await h.startSession();
+	await h.emit("agent_start");
+	try {
+		const fullText = Array.from(
+			{ length: 120 },
+			(_, index) => `line-${String(index).padStart(3, "0")} ${"x".repeat(60)}`,
+		).join("\n");
+		const component = await h.start("streaming", "bash", { command: "stream" });
+		const chunks = 12;
+		for (let chunk = 1; chunk <= chunks; chunk++) {
+			const text = fullText.slice(0, Math.round((fullText.length * chunk) / chunks));
+			const partialResult = { content: [{ type: "text", text }], details: {} };
+			await h.emit("tool_execution_update", { toolCallId: "streaming", partialResult });
+			component.updateResult({ ...partialResult, isError: false }, true);
+			component.render(1000);
+			const partialRow = row(component);
+			assert.ok(partialRow.includes(text.slice(0, 20)), "partial row previews the cumulative text");
+			assert.ok(partialRow.includes("running"), "partial row stays marked running");
+			assert.equal(existsSync(fullPath("streaming")), false, "streaming updates do not write the full file");
+		}
+		await h.finish("streaming", { content: [{ type: "text", text: fullText }] });
+		assert.equal(readFileSync(fullPath("streaming"), "utf8"), fullText, "final full file matches the input verbatim");
+		assert.ok(row(component).includes(shorten(fullPath("streaming"))), "finished row links to the saved file");
+	} finally {
+		await h.emit("session_shutdown");
+	}
+});
